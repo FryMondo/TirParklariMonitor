@@ -219,7 +219,7 @@ export class SharedMonitor {
         if(t.type==='GENERAL')this.repo.prune(t.id,currentWindow);
         if(initial) {
           const title=wasWaiting?'📅 Дата відкрита на TirParklari':'📅 Початковий стан';
-          for(const text of chunks(`${title}\n${trackingLabel(t)}\n\n${formatAvailability(display,checked,t)}${notice}`)) this.repo.enqueue(t.id,wasWaiting?'OPENED':'INITIAL',text,null,nowMs);
+          for(const text of chunks(`${title}\n${trackingLabel(t)}\n\n${formatAvailability(display,checked,t)}${notice()}`)) this.repo.enqueue(t.id,wasWaiting?'OPENED':'INITIAL',text,null,nowMs);
           queued=true;
           this.repo.initialized(t.id,nowMs);
         }
@@ -242,7 +242,7 @@ export class SharedMonitor {
             if(!initial && comparable && prior?.comparable && (prior.checked_at ?? -Infinity) > gapAt && prior.count!==count) {
               const title=prior.count===0?'🟢 З’явилися вільні місця!':count===0?'🔴 Місця закінчилися.':count>prior.count?'🟢 З’явилися додаткові місця!':'🔄 Кількість місць зменшилася.';
               const text=`${title}\n${trackingLabel(t)}\n${dateLabel(date)} ${s.baslangic}–${s.bitis}: ${prior.count} → ${count}\nПеревірено: ${checkedTime.format(result.receivedAt ?? nowMs)} (TR)`;
-              this.repo.enqueue(t.id,'CHANGE',text+notice,key,nowMs);
+              this.repo.enqueue(t.id,'CHANGE',text+notice(),key,nowMs);
               audible ||= count>prior.count;queued=true;
               this.logger.write('monitor',`user=${t.user_id} tracking=${t.id} date=${date} time=${s.baslangic} ${prior.count}->${count}`);
               if(t.type==='PERIOD' && t.urgent && count>prior.count)urgent.push(`${dateLabel(date)} ${s.baslangic}–${s.bitis}: ${prior.count} → ${count}`);
@@ -257,7 +257,7 @@ export class SharedMonitor {
             this.repo.setSlot(t.id,prior,nowMs);
           }
         }
-        if(urgent.length) for(const text of chunks(`🚨 УВАГА! З’ЯВИЛИСЯ ВІЛЬНІ МІСЦЯ!\n${trackingLabel(t)}\n${urgent.join('\n')}\nПеревірено: ${checkedTime.format(nowMs)} (TR)${notice}`)) this.repo.enqueue(t.id,'URGENT',text,null,nowMs);
+        if(urgent.length) for(const text of chunks(`🚨 УВАГА! З’ЯВИЛИСЯ ВІЛЬНІ МІСЦЯ!\n${trackingLabel(t)}\n${urgent.join('\n')}\nПеревірено: ${checkedTime.format(nowMs)} (TR)${notice()}`)) this.repo.enqueue(t.id,'URGENT',text,null,nowMs);
       if(wasWaiting)this.logger.write('users',`user=${t.user_id} tracking=${t.id} action=tracking_activated`);
     }
     });

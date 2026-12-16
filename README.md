@@ -90,6 +90,12 @@ npm run once
 | `DATABASE_PATH` | `./data/monitor.db` | Шлях до SQLite |
 | `LOG_RETENTION_DAYS` | `30` | Термін зберігання ротованих логів |
 | `DEFAULT_URGENT_NOTIFICATIONS` | `false` | Початкове значення гучних повідомлень для нових періодів |
+| `IS_REAL` | `true` | `true` — реальний сайт, `false` — локальний Mock-сайт |
+| `REAL_BASE_URL` | `https://tirparklari.com.tr` | Базова адреса реального сайту TirParklari |
+| `MOCK_BASE_URL` | `http://localhost:8787` | Базова адреса Mock-сайту (коли `IS_REAL=false`) |
+| `MOCK_HOST` / `MOCK_PORT` | `localhost` / `8787` | Хост і порт Mock-сайту (використовуються, якщо `MOCK_BASE_URL` не задано) |
+| `LOG_LEVEL` | `info` | Рівень деталізації логів (`debug`, `info`, `warn`, `error`) |
+| `RESPECT_RETRY_AFTER` | `false` | Враховувати серверний заголовок `Retry-After` |
 
 SQLite зберігає користувачів і chat ID (`users`), відстеження (`trackings`), останні стани (`slot_states`), ідентифікатори повідомлень (`notification_messages`) та чергу доставки (`deliveries`). Для бази увімкнено foreign keys і WAL; схема версіонується через `user_version`. `node:sqlite` може виводити експериментальне попередження на деяких версіях Node.js 22. Для резервної копії зупиніть бота й скопіюйте `monitor.db` разом із `monitor.db-wal` і `monitor.db-shm`, якщо ці файли існують. `.env`, база, тимчасові файли бази та `logs/` виключені з Git.
 

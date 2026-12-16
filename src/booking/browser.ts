@@ -1,7 +1,7 @@
 import { chromium, type BrowserContext, type Page } from 'playwright';
 import type { Slot } from '../model.js';
 import type { Job } from './job.js';
-export { SITE_URL } from './constants.js';
+export { siteUrl } from './constants.js';
 
 export type Preparation='READY'|'SLOT_UNAVAILABLE'|'DATE_UNAVAILABLE';
 

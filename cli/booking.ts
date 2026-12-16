@@ -5,7 +5,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import { jobSchema, normalizePhone, selectSlot, validateTiming, type Job } from '../src/booking/job.js';
 import { checkAvailability, verifySelected } from '../src/booking/availability.js';
 import { loadJob, saveJob } from '../src/booking/secure-store.js';
-import { createBrowser, prepareForm, SITE_URL, stillSelected, turnstileState } from '../src/booking/browser.js';
+import { createBrowser, prepareForm, siteUrl, stillSelected, turnstileState } from '../src/booking/browser.js';
 import type { Page } from 'playwright';
 import type { Slot } from '../src/model.js';
 
@@ -74,7 +74,7 @@ async function main():Promise<void> {
     const browser=await createBrowser();
     let nextDelay=60000;
     try {
-      const response=await browser.page.goto(SITE_URL,{waitUntil:'domcontentloaded',timeout:30000});
+      const response=await browser.page.goto(siteUrl(),{waitUntil:'domcontentloaded',timeout:30000});
       if(!response?.ok())throw new Error('Сторінка недоступна або її захищено.');
       console.log('Якщо сторінка просить перевірку, виконайте її самостійно у браузері. Безпечний режим блокує усі POST-запити.');
       await browser.page.locator('#gunSekmeleri').waitFor({state:'visible',timeout:120000});

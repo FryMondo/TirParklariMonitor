@@ -18,7 +18,7 @@ import { Attempt,evaluateCandidate,fillLive,observe,validate,type LiveJob } from
 import { dateRange,RangeSchedule,challengeFailure } from '../src/booking/diagnostics.js';
 import { metric,localSignal,notice } from '../src/metrics.js';
 import { turnstileState } from '../src/booking/browser.js';
-import { SITE_URL,stillSelected } from '../src/booking/browser.js';
+import { siteUrl,stillSelected } from '../src/booking/browser.js';
 import { Logger } from '../src/logger.js';
 
 export async function main(dir='.', launch=()=>chromium.launch({headless:false}), terminal=()=>createInterface({input:stdin,output:stdout}), wait:(ms:number,signal:AbortSignal)=>Promise<void>=(ms,signal)=>sleep(ms,undefined,{signal})){
@@ -133,7 +133,7 @@ export async function main(dir='.', launch=()=>chromium.launch({headless:false})
         continue;
       }
       const label=slot.baslangic+'–'+slot.bitis;
-      localSignal(log);console.log(job.date,label,slot.kalan,'місць ·',new Date(result.receivedAt!).toLocaleString('uk-UA',{timeZone:'Europe/Istanbul'}),'(TR)',notice);
+      localSignal(log);console.log(job.date,label,slot.kalan,'місць ·',new Date(result.receivedAt!).toLocaleString('uk-UA',{timeZone:'Europe/Istanbul'}),'(TR)',notice());
       attempt.begin(job.date,label);started=true;report('PREPARING_FORM '+job.date+' '+label+' · пошук призупинено');
       let stageStart=performance.now();
       browser=await launch();measure('browser_startup_ms',stageStart);stageStart=performance.now();
@@ -147,7 +147,7 @@ export async function main(dir='.', launch=()=>chromium.launch({headless:false})
       const stage=()=>held?'HOLD_ACTIVE':submitted?'SUBMISSION_PENDING':ready?'AWAITING_CONFIRMATION':'PREPARING_FORM';
       const rejectChallenge=(code:string)=>{if(!challengeFailed){const failedAt=stage();challengeFailed=true;ready=false;report('CHALLENGE_FAILED stage='+failedAt+' client=failure code='+code);}};
       page.on('console',msg=>{const code=challengeFailure(msg.location().url,msg.text());if(code)rejectChallenge(code);});
-      const origin=new URL(SITE_URL).origin;
+      const formUrl=siteUrl(), origin=new URL(formUrl).origin;
       await context.addInitScript(()=>{
         document.addEventListener('click',e=>{
           if(e.isTrusted && e.target instanceof Element && e.target.closest('#btnKapiEvet') && document.querySelector<HTMLInputElement>('#inKapiOnay')?.checked)
@@ -187,7 +187,7 @@ export async function main(dir='.', launch=()=>chromium.launch({headless:false})
       });
       page.on('requestfailed',req=>{if(submitted && req.method()==='POST' && new URL(req.url()).origin===origin)control.abort('submission_network_failure');});
       stageStart=performance.now();
-      await page.goto(SITE_URL,{waitUntil:'domcontentloaded'});
+      await page.goto(formUrl,{waitUntil:'domcontentloaded'});
       await page.locator('#gunSekmeleri').waitFor();
       measure('page_navigation_ms',stageStart);
       const prepared=await fillLive(page,job,slot,measure);

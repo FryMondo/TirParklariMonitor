@@ -1,7 +1,7 @@
 import { parse } from 'parse5';
 import { validDate } from '../core.js';
 import { HttpError, retryAfter } from '../http.js';
-import { SITE_URL } from './constants.js';
+import { siteUrl } from './constants.js';
 
 type Node={nodeName:string;tagName?:string;attrs?:{name:string;value:string}[];childNodes?:Node[]};
 function attr(node:Node,name:string):string|undefined {return node.attrs?.find(a=>a.name===name)?.value;}
@@ -15,7 +15,7 @@ export function calendarDates(html:string):string[] {
 }
 export async function fetchCalendar(signal:AbortSignal,timeoutMs=10000,client:typeof fetch=fetch):Promise<string[]> {
   let response:Response;
-  try {response=await client(SITE_URL,{signal:AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]),headers:{accept:'text/html'}});}
+  try {response=await client(siteUrl(),{signal:AbortSignal.any([signal,AbortSignal.timeout(timeoutMs)]),headers:{accept:'text/html'}});}
   catch(e){if(signal.aborted)throw e;throw new HttpError('Не вдалося отримати календар.',0,0,true);}
   if(!response.ok)throw new HttpError(`HTTP ${response.status} календаря`,response.status,retryAfter(response.headers.get('retry-after')),response.status>=500);
   if(!(response.headers.get('content-type')??'').toLowerCase().includes('text/html'))throw new HttpError('Сторінка календаря не є HTML.',403);
