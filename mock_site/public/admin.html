@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Адмін-панель Mock-сайту — Hamzabeyli | Tır Parkları</title>
+  <link rel="stylesheet" href="/css/site.css">
+  <script src="/js/admin.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">TOBB · GTI</span>
+        <span class="brand-title">Tır Parkları</span>
+        <span class="mock-pill">АДМІН-ПАНЕЛЬ MOCK</span>
+        <span id="adminHeaderStatus" class="status-pill">Mock-дані</span>
+      </div>
+      <div class="topbar-right">
+        <button type="button" id="btnAdminRefresh" class="btn-admin-toggle">Оновити</button>
+        <a href="/randevu/al?park=hamzabeyli&amp;lang=uk" class="btn-admin-link">Сторінка запису ↗</a>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap admin-wrap" id="adminPageApp" data-mode="page">
+    <div class="page-head">
+      <div>
+        <h1>Керування Mock-стендом Hamzabeyli</h1>
+        <p class="page-desc">Джерело даних (Mock / Proxy), слоти, спалахи, валідація, збої та Cloudflare Turnstile</p>
+      </div>
+    </div>
+    <div id="adminPageBody">
+      <p class="slot-durum">Завантаження стану адмін-панелі...</p>
+    </div>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>TirParklariMonitor · Адмін-панель Mock-сайту (зміни застосовуються на льоту)</span>
+    </div>
+  </footer>
+</body>
+</html>

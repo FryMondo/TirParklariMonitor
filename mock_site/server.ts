@@ -8,12 +8,22 @@ import { validDate } from '../src/core.js';
 import { formatIsoIstanbul, Logger } from '../src/logger.js';
 import { options } from '../src/booking/live-options.js';
 import { dateLabel } from '../src/view.js';
-import { MockState, type StartHoldPayload } from './state.js';
+import { RealDataProxy } from './proxy.js';
+import { MockState, type DayPresetAction, type StartHoldPayload } from './state.js';
+import { isValidTurnstileMode, TurnstileService, type TurnstileMode } from './turnstile.js';
 
 export type MockServerOptions = {
   host?: string;
   port?: number;
   state?: MockState;
+  proxy?: RealDataProxy;
+  turnstile?: TurnstileService;
+  realBaseUrl?: string;
+  proxyFetch?: typeof fetch;
+  turnstileMode?: TurnstileMode;
+  turnstileSiteKey?: string;
+  turnstileSecretKey?: string;
+  turnstileFetch?: typeof fetch;
   logger?: Logger;
   holdSeconds?: number;
   fixedOtp?: string;
@@ -23,6 +33,8 @@ export type MockServerOptions = {
 export type MockServerHandle = {
   server: Server;
   state: MockState;
+  proxy: RealDataProxy;
+  turnstile: TurnstileService;
   start: () => Promise<string>;
   stop: () => Promise<void>;
   getUrl: () => string;
@@ -108,9 +120,11 @@ function buildDateTabs(state: MockState): { html: string; activeTabId: string } 
   return { html, activeTabId };
 }
 
-function renderBookingPage(template: string, state: MockState): string {
+function renderBookingPage(template: string, state: MockState, turnstile: TurnstileService): string {
   const { html: dateTabs, activeTabId } = buildDateTabs(state);
   const csrfToken = state.issueCsrfToken();
+  const cfg = state.getConfig();
+  const tsClient = turnstile.getClientConfig();
   const belgeOptions = buildSelectOptions(options.inBelgeTuru, undefined, (item) =>
     item.value === '2' ? ' data-mrn="0"' : ' data-mrn="1"',
   );
@@ -124,13 +138,106 @@ function renderBookingPage(template: string, state: MockState): string {
 
   return template
     .replaceAll('{{CSRF_TOKEN}}', escapeHtml(csrfToken))
-    .replaceAll('{{DEFAULT_OTP}}', escapeHtml(state.getConfig().fixedOtp))
+    .replaceAll('{{DEFAULT_OTP}}', escapeHtml(cfg.fixedOtp))
+    .replaceAll('{{VALIDATION_ENABLED}}', cfg.validationEnabled ? 'true' : 'false')
+    .replaceAll('{{OTP_MODE}}', escapeHtml(cfg.otpMode))
+    .replaceAll('{{TURNSTILE_MODE}}', escapeHtml(tsClient.mode))
+    .replaceAll('{{TURNSTILE_SITEKEY}}', escapeHtml(tsClient.siteKey))
+    .replaceAll('{{DATA_SOURCE}}', escapeHtml(cfg.dataSource))
     .replaceAll('{{ACTIVE_TAB_ID}}', escapeHtml(activeTabId))
     .replace('{{DATE_TABS}}', dateTabs)
     .replace('{{BELGE_OPTIONS}}', belgeOptions)
     .replace('{{KATEGORI_OPTIONS}}', kategoriOptions)
     .replace('{{UYRUK_OPTIONS}}', uyrukOptions)
     .replace('{{COUNTRY_OPTIONS}}', countryOptions);
+}
+
+function waitCancellable(ms: number, req: IncomingMessage): Promise<boolean> {
+  if (ms <= 0) return Promise.resolve(true);
+  return new Promise((resolveWait) => {
+    const timer = setTimeout(() => {
+      req.off('close', onClose);
+      resolveWait(true);
+    }, ms);
+    const onClose = () => {
+      clearTimeout(timer);
+      resolveWait(false);
+    };
+    req.once('close', onClose);
+  });
+}
+
+function applyExternalHoldsToAvailability(
+  avail: ReturnType<MockState['getAvailability']>,
+  state: MockState,
+): ReturnType<MockState['getAvailability']> {
+  const dilimler = avail.dilimler.map((slot) => {
+    const used = state.countExternalHoldsForSlot(avail.gun, slot.baslangicDakika);
+    if (used <= 0) return { ...slot };
+    const kalan = Math.max(0, slot.kalan - used);
+    return {
+      ...slot,
+      kalan,
+      acik: kalan > 0 && !slot.kapali ? slot.acik : false,
+    };
+  });
+  const gunKalan = dilimler.reduce((sum, s) => sum + s.kalan, 0);
+  const gunAlinabilir = dilimler.reduce(
+    (sum, s) => sum + (s.kalan > 0 && s.acik && !s.kapali ? s.kalan : 0),
+    0,
+  );
+  return {
+    ...avail,
+    gunKalan,
+    gunAlinabilir,
+    dilimler,
+  };
+}
+
+function buildAdminSnapshot(state: MockState, proxy: RealDataProxy, turnstile: TurnstileService, now: () => Date) {
+  const nowMs = now().valueOf();
+  const cfg = state.getConfig();
+  const dates = state.getWindowDates();
+  const days = dates.map((date) => ({
+    date,
+    label: dateLabel(date),
+    availability: state.getAvailability(date),
+  }));
+  const holds = state.getActiveHolds().map((h) => ({
+    otpId: h.otpId,
+    gun: h.gun,
+    dilimBaslangicDakika: h.dilimBaslangicDakika,
+    saat: h.saat,
+    cekiciPlaka: h.cekiciPlaka,
+    dorsePlaka: h.dorseYok ? '—' : h.dorsePlaka,
+    maskeliTelefon: h.maskeliTelefon,
+    otpCode: h.otpCode,
+    external: Boolean(h.external),
+    remainingSeconds: Math.max(0, Math.ceil((h.expiresAt - nowMs) / 1000)),
+    createdAt: formatIsoIstanbul(new Date(h.createdAt)),
+  }));
+  const activeFlashes = state.getActiveFlashes().map((f) => ({
+    ...f,
+    remainingSeconds: Math.max(0, Math.ceil((f.expiresAt - nowMs) / 1000)),
+  }));
+
+  return {
+    ok: true,
+    config: {
+      ...cfg,
+      proxyIntervalSec: proxy.getIntervalSec(),
+      turnstileMode: turnstile.getMode(),
+    },
+    turnstile: turnstile.getClientConfig(),
+    lastSiteverify: turnstile.getLastVerify(),
+    proxy: proxy.getStatus(),
+    dates,
+    days,
+    activeFlashes,
+    holds,
+    bookings: state.getBookings(),
+    sunucuZamani: formatIsoIstanbul(now()),
+  };
 }
 
 export function createMockServer(opts: MockServerOptions = {}): MockServerHandle {
@@ -140,8 +247,10 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
   const logger = opts.logger;
 
   const indexTemplate = readFileSync(join(PUBLIC_DIR, 'index.html'), 'utf8');
+  const adminHtml = readFileSync(join(PUBLIC_DIR, 'admin.html'), 'utf8');
   const siteCss = readFileSync(join(PUBLIC_DIR, 'site.css'), 'utf8');
   const randevuJs = readFileSync(join(PUBLIC_DIR, 'randevu.js'), 'utf8');
+  const adminJs = readFileSync(join(PUBLIC_DIR, 'admin.js'), 'utf8');
 
   let baseUrl = `http://${host}:${requestedPort}`;
   const state =
@@ -151,6 +260,24 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
       holdSeconds: opts.holdSeconds,
       fixedOtp: opts.fixedOtp,
       baseUrl,
+    });
+  const proxy =
+    opts.proxy ??
+    new RealDataProxy({
+      realBaseUrl: opts.realBaseUrl,
+      fetchImpl: opts.proxyFetch,
+      now,
+      logger,
+    });
+  const turnstile =
+    opts.turnstile ??
+    new TurnstileService({
+      initialMode: opts.turnstileMode ?? 'off',
+      customSiteKey: opts.turnstileSiteKey,
+      customSecretKey: opts.turnstileSecretKey,
+      fetchImpl: opts.turnstileFetch,
+      now,
+      logger,
     });
 
   const server = createServer(async (req, res) => {
@@ -166,8 +293,13 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
       }
 
       if (method === 'GET' && pathname === '/randevu/al') {
-        const html = renderBookingPage(indexTemplate, state);
+        const html = renderBookingPage(indexTemplate, state, turnstile);
         sendHtml(res, 200, html);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/admin') {
+        sendHtml(res, 200, adminHtml);
         return;
       }
 
@@ -198,6 +330,29 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
         return;
       }
 
+      if (method === 'GET' && pathname === '/js/admin.js') {
+        res.writeHead(200, {
+          'Content-Type': 'application/javascript; charset=utf-8',
+          'Cache-Control': 'no-cache',
+        });
+        res.end(adminJs);
+        return;
+      }
+
+      if (method === 'GET' && pathname === '/api/v1/mock/runtime') {
+        const cfg = state.getConfig();
+        sendJson(res, 200, {
+          ok: true,
+          validationEnabled: cfg.validationEnabled,
+          otpMode: cfg.otpMode,
+          fixedOtp: cfg.fixedOtp,
+          dataSource: cfg.dataSource,
+          turnstile: turnstile.getClientConfig(),
+          sunucuZamani: formatIsoIstanbul(now()),
+        });
+        return;
+      }
+
       if (method === 'GET' && pathname === '/api/v1/randevu/musaitlik/hamzabeyli') {
         const gun = url.searchParams.get('gun') ?? '';
         if (!validDate(gun)) {
@@ -209,9 +364,299 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
           });
           return;
         }
+
+        const cfg = state.getConfig();
+        if (cfg.faultMode === 'http_429') {
+          logger?.warn('mock', `Fault injection: HTTP 429 on availability ${gun}`);
+          res.writeHead(429, {
+            'Content-Type': 'application/json; charset=utf-8',
+            'Cache-Control': 'no-store',
+            'Retry-After': '10',
+          });
+          res.end(
+            JSON.stringify({
+              ok: false,
+              hata: 'rate_limited',
+              ayrinti: 'Симуляція HTTP 429 (Rate Limit).',
+              sunucuZamani: formatIsoIstanbul(now()),
+            }),
+          );
+          return;
+        }
+        if (cfg.faultMode === 'http_503') {
+          logger?.warn('mock', `Fault injection: HTTP 503 on availability ${gun}`);
+          sendJson(res, 503, {
+            ok: false,
+            hata: 'service_unavailable',
+            ayrinti: 'Симуляція HTTP 503 (Помилка сервера).',
+            sunucuZamani: formatIsoIstanbul(now()),
+          });
+          return;
+        }
+        if (cfg.faultMode === 'html_response') {
+          logger?.warn('mock', `Fault injection: HTML response on availability ${gun}`);
+          sendHtml(
+            res,
+            200,
+            '<!doctype html><html lang="uk"><head><meta charset="utf-8"><title>Захист</title></head><body><h1>Перевірка безпеки</h1><p>Симуляція HTML замість JSON.</p></body></html>',
+          );
+          return;
+        }
+        if (cfg.faultMode === 'delay' && cfg.faultDelayMs > 0) {
+          logger?.debug('mock', `Fault injection: delay ${cfg.faultDelayMs} мс on availability ${gun}`);
+          const alive = await waitCancellable(cfg.faultDelayMs, req);
+          if (!alive) return;
+        }
+
+        if (cfg.dataSource === 'proxy') {
+          try {
+            const upstream = await proxy.getAvailability(gun);
+            const availability = applyExternalHoldsToAvailability(upstream, state);
+            logger?.debug('mock', `GET proxy availability ${gun}: free=${availability.gunAlinabilir}`);
+            sendJson(res, 200, availability);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : String(err);
+            logger?.warn('mock', `Proxy error for ${gun}: ${msg}`);
+            sendJson(res, 502, {
+              ok: false,
+              hata: 'proxy_upstream_error',
+              ayrinti: `Не вдалося отримати реальні дані з tirparklari.com.tr: ${msg}`,
+              sunucuZamani: formatIsoIstanbul(now()),
+            });
+          }
+          return;
+        }
+
         const availability = state.getAvailability(gun);
         logger?.debug('mock', `GET availability ${gun}: free=${availability.gunAlinabilir}`);
         sendJson(res, 200, availability);
+        return;
+      }
+
+      if (pathname.startsWith('/admin/api/')) {
+        if (method === 'GET' && pathname === '/admin/api/state') {
+          sendJson(res, 200, buildAdminSnapshot(state, proxy, turnstile, now));
+          return;
+        }
+
+        if (method === 'PATCH' && pathname === '/admin/api/config') {
+          let body: Record<string, unknown>;
+          try {
+            body = await readJsonBody(req);
+          } catch (err) {
+            const msg = err instanceof Error ? err.message : '';
+            sendJson(res, msg === 'PAYLOAD_TOO_LARGE' ? 413 : 400, {
+              ok: false,
+              hata: 'invalid_json',
+              ayrinti: 'Некоректне JSON-тіло запиту.',
+              sunucuZamani: formatIsoIstanbul(now()),
+            });
+            return;
+          }
+
+          try {
+            if (body.turnstileMode !== undefined && !isValidTurnstileMode(body.turnstileMode)) {
+              throw new Error(`turnstileMode: некоректний режим "${String(body.turnstileMode)}".`);
+            }
+            if (body.proxyIntervalSec !== undefined) {
+              const sec = Number(body.proxyIntervalSec);
+              if (!Number.isInteger(sec) || sec < 10 || sec > 300) {
+                throw new Error('proxyIntervalSec: очікується ціле число 10–300.');
+              }
+            }
+
+            const statePatch: Parameters<MockState['updateConfig']>[0] = {};
+            if (body.daysCount !== undefined) statePatch.daysCount = Number(body.daysCount);
+            if (body.holdSeconds !== undefined) statePatch.holdSeconds = Number(body.holdSeconds);
+            if (body.fixedOtp !== undefined) statePatch.fixedOtp = String(body.fixedOtp);
+            if (body.otpMode !== undefined) statePatch.otpMode = body.otpMode as 'fixed' | 'random';
+            if (body.validationEnabled !== undefined) {
+              if (typeof body.validationEnabled !== 'boolean') {
+                throw new Error('validationEnabled: очікується boolean.');
+              }
+              statePatch.validationEnabled = body.validationEnabled;
+            }
+            if (body.dataSource !== undefined) statePatch.dataSource = body.dataSource as 'mock' | 'proxy';
+            if (body.faultMode !== undefined) statePatch.faultMode = body.faultMode as typeof statePatch.faultMode;
+            if (body.faultDelayMs !== undefined) statePatch.faultDelayMs = Number(body.faultDelayMs);
+            if (body.resendCooldownSeconds !== undefined) {
+              statePatch.resendCooldownSeconds = Number(body.resendCooldownSeconds);
+            }
+
+            const prevCfg = state.getConfig();
+            const updatedCfg = state.updateConfig(statePatch);
+            if (body.proxyIntervalSec !== undefined) {
+              proxy.setIntervalSec(Number(body.proxyIntervalSec));
+            }
+            if (body.turnstileMode !== undefined) {
+              turnstile.setMode(body.turnstileMode);
+            }
+            if (prevCfg.dataSource !== updatedCfg.dataSource && updatedCfg.dataSource === 'proxy') {
+              proxy.clearCache();
+            }
+
+            logger?.info(
+              'mock',
+              `[admin] Оновлено конфігурацію: source=${updatedCfg.dataSource}, validation=${updatedCfg.validationEnabled ? 'strict' : 'relaxed'}, turnstile=${turnstile.getMode()}, fault=${updatedCfg.faultMode}`,
+            );
+
+            sendJson(res, 200, {
+              ok: true,
+              config: {
+                ...updatedCfg,
+                proxyIntervalSec: proxy.getIntervalSec(),
+                turnstileMode: turnstile.getMode(),
+              },
+              turnstile: turnstile.getClientConfig(),
+              proxy: proxy.getStatus(),
+              sunucuZamani: formatIsoIstanbul(now()),
+            });
+          } catch (err) {
+            sendJson(res, 400, {
+              ok: false,
+              hata: 'validation_error',
+              ayrinti: err instanceof Error ? err.message : 'Помилка оновлення конфігурації.',
+              sunucuZamani: formatIsoIstanbul(now()),
+            });
+          }
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/admin/api/slot') {
+          let body: Record<string, unknown>;
+          try {
+            body = await readJsonBody(req);
+          } catch {
+            sendJson(res, 400, { ok: false, hata: 'invalid_json', ayrinti: 'Некоректне JSON-тіло запиту.', sunucuZamani: formatIsoIstanbul(now()) });
+            return;
+          }
+          const date = typeof body.date === 'string' ? body.date.trim() : '';
+          const dakika = Number(body.baslangicDakika);
+          if (!validDate(date) || !Number.isInteger(dakika)) {
+            sendJson(res, 400, { ok: false, hata: 'validation_error', ayrinti: 'Вкажіть коректні date та baslangicDakika.', sunucuZamani: formatIsoIstanbul(now()) });
+            return;
+          }
+          const patch: Parameters<MockState['setSlot']>[2] = {};
+          if (body.kalan !== undefined) patch.kalan = Number(body.kalan);
+          if (body.acik !== undefined) patch.acik = Boolean(body.acik);
+          if (body.kapali !== undefined) patch.kapali = Boolean(body.kapali);
+          if (body.kapasite !== undefined) patch.kapasite = Number(body.kapasite);
+
+          const slot = state.setSlot(date, dakika, patch);
+          if (!slot) {
+            sendJson(res, 404, { ok: false, hata: 'slot_not_found', ayrinti: 'Слот не знайдено у поточному вікні.', sunucuZamani: formatIsoIstanbul(now()) });
+            return;
+          }
+          logger?.info('mock', `[admin] Слот ${date} ${slot.baslangic}–${slot.bitis}: kalan=${slot.kalan}, acik=${slot.acik}, kapali=${slot.kapali}`);
+          sendJson(res, 200, {
+            ok: true,
+            date,
+            slot,
+            availability: state.getAvailability(date),
+            sunucuZamani: formatIsoIstanbul(now()),
+          });
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/admin/api/day/preset') {
+          let body: Record<string, unknown>;
+          try {
+            body = await readJsonBody(req);
+          } catch {
+            sendJson(res, 400, { ok: false, hata: 'invalid_json', ayrinti: 'Некоректне JSON-тіло запиту.', sunucuZamani: formatIsoIstanbul(now()) });
+            return;
+          }
+          const date = typeof body.date === 'string' ? body.date.trim() : '';
+          const action = typeof body.action === 'string' ? body.action.trim() : '';
+          if (!validDate(date)) {
+            sendJson(res, 400, { ok: false, hata: 'invalid_date', ayrinti: 'Очікується коректна дата YYYY-MM-DD.', sunucuZamani: formatIsoIstanbul(now()) });
+            return;
+          }
+          try {
+            const result = state.applyDayPreset(date, {
+              action: action as DayPresetAction,
+              count: body.count !== undefined ? Number(body.count) : undefined,
+              baslangicDakika: body.baslangicDakika !== undefined ? Number(body.baslangicDakika) : undefined,
+              durationSec: body.durationSec !== undefined ? Number(body.durationSec) : undefined,
+              kalan: body.kalan !== undefined ? Number(body.kalan) : undefined,
+            });
+            logger?.info('mock', `[admin] Пресет ${action} для ${date} виконано (free=${result.availability.gunAlinabilir})`);
+            sendJson(res, 200, {
+              ok: true,
+              date,
+              action,
+              availability: result.availability,
+              ...(result.flash ? { flash: result.flash } : {}),
+              sunucuZamani: formatIsoIstanbul(now()),
+            });
+          } catch (err) {
+            sendJson(res, 400, {
+              ok: false,
+              hata: 'validation_error',
+              ayrinti: err instanceof Error ? err.message : 'Помилка виконання пресету.',
+              sunucuZamani: formatIsoIstanbul(now()),
+            });
+          }
+          return;
+        }
+
+        if (method === 'POST' && pathname === '/admin/api/proxy/snapshot') {
+          let body: Record<string, unknown> = {};
+          try {
+            body = await readJsonBody(req);
+          } catch {
+            sendJson(res, 400, { ok: false, hata: 'invalid_json', ayrinti: 'Некоректне JSON-тіло запиту.', sunucuZamani: formatIsoIstanbul(now()) });
+            return;
+          }
+          const dates =
+            Array.isArray(body.dates) && body.dates.every((d): d is string => typeof d === 'string' && validDate(d))
+              ? body.dates
+              : state.getWindowDates();
+
+          const { days, errors } = await proxy.fetchSnapshot(dates);
+          const { updatedDates } = state.applySnapshot(days);
+          if (updatedDates.length === 0 && Object.keys(errors).length > 0) {
+            sendJson(res, 502, {
+              ok: false,
+              hata: 'proxy_snapshot_failed',
+              ayrinti: 'Не вдалося отримати жодного дня з реального сайту.',
+              errors,
+              proxy: proxy.getStatus(),
+              sunucuZamani: formatIsoIstanbul(now()),
+            });
+            return;
+          }
+          logger?.info('mock', `[admin] Знімок реальних даних у Mock: оновлено ${updatedDates.length} дн.`);
+          sendJson(res, 200, {
+            ok: true,
+            updatedDates,
+            errors,
+            proxy: proxy.getStatus(),
+            sunucuZamani: formatIsoIstanbul(now()),
+          });
+          return;
+        }
+
+        if (method === 'DELETE' && pathname.startsWith('/admin/api/holds/')) {
+          const otpId = decodeURIComponent(pathname.slice('/admin/api/holds/'.length));
+          const released = state.releaseHold(otpId);
+          if (!released) {
+            sendJson(res, 404, { ok: false, hata: 'hold_not_found', ayrinti: 'Активне утримання не знайдено.', sunucuZamani: formatIsoIstanbul(now()) });
+            return;
+          }
+          logger?.info('mock', `[admin] Скинуто утримання otpId=${otpId}`);
+          sendJson(res, 200, { ok: true, otpId, sunucuZamani: formatIsoIstanbul(now()) });
+          return;
+        }
+
+        if (method === 'DELETE' && pathname === '/admin/api/bookings') {
+          const cleared = state.clearBookings();
+          logger?.info('mock', `[admin] Очищено підтверджених бронювань: ${cleared}`);
+          sendJson(res, 200, { ok: true, cleared, sunucuZamani: formatIsoIstanbul(now()) });
+          return;
+        }
+
+        sendJson(res, 404, { ok: false, hata: 'not_found', sunucuZamani: formatIsoIstanbul(now()) });
         return;
       }
 
@@ -254,16 +699,39 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
         if (handler === 'Baslat') {
           const turnstileHeader = req.headers['x-turnstile'];
           const turnstileToken = (Array.isArray(turnstileHeader) ? turnstileHeader[0] : turnstileHeader)?.trim() ?? '';
-          if (!turnstileToken) {
+          const tsVerify = await turnstile.verify(turnstileToken, req.socket.remoteAddress);
+          if (!tsVerify.success) {
             sendJson(res, 400, {
               ok: false,
               hata: 'captcha_failed',
-              ayrinti: 'Відсутній токен Turnstile (X-Turnstile).',
+              ayrinti: `Перевірку Turnstile не пройдено (${tsVerify.errorCodes.join(', ') || 'failed'}).`,
+              errorCodes: tsVerify.errorCodes,
               sunucuZamani: formatIsoIstanbul(now()),
             });
             return;
           }
-          const result = state.startHold(body as StartHoldPayload);
+
+          let externalSlot;
+          if (state.getConfig().dataSource === 'proxy') {
+            const gun = typeof body.gun === 'string' ? body.gun.trim() : '';
+            const dakika = Number(body.dilimBaslangicDakika);
+            if (validDate(gun) && Number.isInteger(dakika)) {
+              try {
+                const upstream = await proxy.getAvailability(gun);
+                externalSlot = upstream.dilimler.find((s) => s.baslangicDakika === dakika);
+              } catch (err) {
+                sendJson(res, 502, {
+                  ok: false,
+                  hata: 'proxy_upstream_error',
+                  ayrinti: `Не вдалося перевірити слот у Proxy: ${err instanceof Error ? err.message : String(err)}`,
+                  sunucuZamani: formatIsoIstanbul(now()),
+                });
+                return;
+              }
+            }
+          }
+
+          const result = state.startHold(body as StartHoldPayload, externalSlot ? { externalSlot } : undefined);
           if (!result.ok) {
             logger?.warn('mock', `POST Baslat rejected: ${result.hata}`);
             sendJson(res, result.status, result);
@@ -343,6 +811,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
 
   const stop = () =>
     new Promise<void>((resolveStop, rejectStop) => {
+      state.dispose();
       if (!server.listening) {
         resolveStop();
         return;
@@ -353,7 +822,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
       });
     });
 
-  return { server, state, start, stop, getUrl };
+  return { server, state, proxy, turnstile, start, stop, getUrl };
 }
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
@@ -368,6 +837,9 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     port: cfg.mockPort,
     holdSeconds: cfg.mockDefaultHoldSeconds,
     fixedOtp: cfg.mockDefaultOtp,
+    realBaseUrl: cfg.realBaseUrl,
+    turnstileSiteKey: cfg.turnstile.siteKey,
+    turnstileSecretKey: cfg.turnstile.secretKey,
     logger,
   });
 
@@ -383,6 +855,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     .start()
     .then((url) => {
       logger.info('mock', `Mock-сайт Hamzabeyli запущено: ${url}/randevu/al?park=hamzabeyli&lang=uk`);
+      logger.info('mock', `Адмін-панель Mock-сайту: ${url}/admin`);
     })
     .catch((err) => {
       logger.error('mock', `Не вдалося запустити Mock-сайт: ${String(err)}`);
