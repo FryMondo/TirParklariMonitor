@@ -1,6 +1,6 @@
 import {createReadStream} from 'node:fs';
 import {createInterface} from 'node:readline';
-import {summarize} from './metrics.js';
+import {summarize} from '../src/metrics.js';
 const groups=new Map<string,number[]>();
 for await(const line of createInterface({input:createReadStream(process.argv[2]??'logs/monitor.log',{encoding:'utf8'})})){
   const match=line.match(/ metric (\{.*\})$/);if(!match)continue;

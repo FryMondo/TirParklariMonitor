@@ -1,12 +1,12 @@
-import { classify, contradictoryTotals, missingCoverage, type Slot } from '../model.js';
-import { fallbackDates, istanbulDate } from '../core.js';
-import { fetchDate } from '../http.js';
-import { RequestCoordinator, type Outcome, type Result } from '../request-coordinator.js';
-import { clockMinutes, dateLabel, inScope, placeWord } from '../view.js';
+import { classify, contradictoryTotals, missingCoverage, type Slot } from '../src/model.js';
+import { fallbackDates, istanbulDate } from '../src/core.js';
+import { fetchDate } from '../src/http.js';
+import { RequestCoordinator, type Outcome, type Result } from '../src/request-coordinator.js';
+import { clockMinutes, dateLabel, inScope, placeWord } from '../src/view.js';
 import { Repository, type Tracking, type StoredSlot } from './database.js';
-import { Logger } from './log.js';
+import { Logger } from '../src/logger.js';
 
-import { localSignal,metric,notice } from '../metrics.js';
+import { localSignal,metric,notice } from '../src/metrics.js';
 export type MonitorConfig={interval:number;timeout:number;delay:number;periodInterval?:number};
 export function pollTickMs(config:MonitorConfig):number {
   return Math.min(5000,config.interval,config.periodInterval ?? config.interval);

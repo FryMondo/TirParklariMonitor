@@ -2,12 +2,12 @@ import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { Writable } from 'node:stream';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { jobSchema, normalizePhone, selectSlot, validateTiming, type Job } from './job.js';
-import { checkAvailability, verifySelected } from './availability.js';
-import { loadJob, saveJob } from './secure-store.js';
-import { createBrowser, prepareForm, SITE_URL, stillSelected, turnstileState } from './browser.js';
+import { jobSchema, normalizePhone, selectSlot, validateTiming, type Job } from '../src/booking/job.js';
+import { checkAvailability, verifySelected } from '../src/booking/availability.js';
+import { loadJob, saveJob } from '../src/booking/secure-store.js';
+import { createBrowser, prepareForm, SITE_URL, stillSelected, turnstileState } from '../src/booking/browser.js';
 import type { Page } from 'playwright';
-import type { Slot } from '../model.js';
+import type { Slot } from '../src/model.js';
 
 const controller=new AbortController();
 let muted=false;

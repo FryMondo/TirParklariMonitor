@@ -1,16 +1,16 @@
 import 'dotenv/config';
-import {localSignal} from './metrics.js';
+import {localSignal} from '../src/metrics.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { appendFileSync } from 'node:fs';
-import { fallbackDates, istanbulDate, update } from './core.js';
-import { RequestCoordinator } from './request-coordinator.js';
-import { openRequestState } from './request-state.js';
-import { pollConfig } from './poll-config.js';
-import { contradictoryTotals, missingCoverage } from './model.js';
-import { append, loadState, saveState } from './storage.js';
-import { clockMinutes, compare, dateLabel, inScope, markMissing, observations, parseDateInput, parsePeriod, periodExpired, render, type Period, type Snapshot } from './view.js';
+import { fallbackDates, istanbulDate, update } from '../src/core.js';
+import { RequestCoordinator } from '../src/request-coordinator.js';
+import { openRequestState } from '../src/request-state.js';
+import { pollConfig } from '../src/poll-config.js';
+import { contradictoryTotals, missingCoverage } from '../src/model.js';
+import { append, loadState, saveState } from '../src/storage.js';
+import { clockMinutes, compare, dateLabel, inScope, markMissing, observations, parseDateInput, parsePeriod, periodExpired, render, type Period, type Snapshot } from '../src/view.js';
 
 function number(name:string, fallback:number, min:number, max:number):number {
   const raw=process.env[name], n=raw===undefined?fallback:Number(raw);

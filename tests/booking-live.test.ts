@@ -51,7 +51,7 @@ it('fills only the selected slot, leaves submission manual and reads hold, expir
 },20000);
 
 import {vi} from 'vitest';
-import {main} from '../src/booking/live-cli.js';
+import {main} from '../cli/live-cli.js';
 import {fallbackDates} from '../src/core.js';
 import {EventEmitter} from 'node:events';
 import type {Interface} from 'node:readline/promises';

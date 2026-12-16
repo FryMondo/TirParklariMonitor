@@ -4,13 +4,13 @@ import { resolve } from 'node:path';
 import { parse as parseEnv } from 'dotenv';
 import { Bot } from 'grammy';
 import { Repository } from './database.js';
-import { Logger } from './log.js';
+import { Logger } from '../src/logger.js';
 import { SharedMonitor, pollTickMs, trackingLabel } from './monitor.js';
 import { Notifications } from './notifications.js';
 import { makeBot } from './bot.js';
-import { pollConfig } from '../poll-config.js';
-import { RequestCoordinator } from '../request-coordinator.js';
-import { openRequestState, RequestStateError } from '../request-state.js';
+import { pollConfig } from '../src/poll-config.js';
+import { RequestCoordinator } from '../src/request-coordinator.js';
+import { openRequestState, RequestStateError } from '../src/request-state.js';
 
 class ConfigError extends Error {}
 function missingTokenMessage():string {

@@ -1,8 +1,8 @@
 import { GrammyError } from 'grammy';
 import { Repository } from './database.js';
-import { Logger } from './log.js';
+import { Logger } from '../src/logger.js';
 
-import {metric} from '../metrics.js';
+import {metric} from '../src/metrics.js';
 export type Sender={sendMessage:(chat:number,text:string)=>Promise<{message_id:number}>;deleteMessage:(chat:number,id:number)=>Promise<unknown>};
 export class Notifications {
   private running?:Promise<void>;
