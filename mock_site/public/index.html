@@ -1,0 +1,299 @@
+<!doctype html>
+<html lang="uk">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Запис на в'їзд — Hamzabeyli | Tır Parkları (Mock)</title>
+  <link rel="stylesheet" href="/css/site.css">
+  <script src="/js/randevu.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span class="brand-badge" aria-hidden="true">TOBB · GTI</span>
+        <span class="brand-title">Tır Parkları</span>
+        <span class="mock-pill" title="Локальний тестовий стенд">MOCK-СТЕНД</span>
+      </div>
+      <div class="topbar-right">
+        <label class="visually-hidden" for="langMenu">Мова</label>
+        <select id="langMenu" class="lang-select" aria-label="Мова інтерфейсу">
+          <option value="uk" selected>Українська (uk)</option>
+          <option value="tr">Türkçe (tr)</option>
+          <option value="en">English (en)</option>
+        </select>
+      </div>
+    </div>
+    <nav class="tabs" aria-label="Головна навігація">
+      <div class="tabs-inner">
+        <a class="tab-link" href="/?lang=uk" data-mock-nav>Час очікування</a>
+        <a class="tab-link" href="/sorgula?lang=uk" data-mock-nav>Пошук транспортного засобу</a>
+        <a class="tab-link is-active" href="/randevu/al?park=hamzabeyli&amp;lang=uk" aria-current="page">Запис</a>
+      </div>
+    </nav>
+  </header>
+
+  <main class="wrap" id="randevuApp"
+        data-site="hamzabeyli"
+        data-musaitlik="/api/v1/randevu/musaitlik/hamzabeyli"
+        data-post="/randevu/al"
+        data-yogun="/randevu/yogun?lang=uk"
+        data-default-otp="{{DEFAULT_OTP}}">
+    <input name="__RequestVerificationToken" type="hidden" value="{{CSRF_TOKEN}}">
+
+    <div class="page-head">
+      <div>
+        <h1>Запис на в'їзд</h1>
+        <p class="page-desc">Hamzabeyli · Локальний Mock-стенд</p>
+      </div>
+    </div>
+
+    <ol class="randevu-adimlar" aria-label="Етапи запису">
+      <li class="adim is-current" data-step="1" aria-current="step">
+        <span class="adim-no">1</span>
+        <span class="adim-ad">Дата і час</span>
+      </li>
+      <li class="adim" data-step="2">
+        <span class="adim-no">2</span>
+        <span class="adim-ad">Підтвердження</span>
+      </li>
+      <li class="adim" data-step="3">
+        <span class="adim-no">3</span>
+        <span class="adim-ad">Запис підтверджено</span>
+      </li>
+    </ol>
+
+    <div id="formUst" class="alert" role="alert" hidden></div>
+
+    <section id="viewForm" aria-label="Форма запису">
+      <div class="card">
+        <h2 class="card-title">1. Оберіть дату та інтервал</h2>
+
+        <div id="gunSekmeleri" class="gun-sekmeleri" role="tablist" aria-label="Доступні дати">
+          {{DATE_TABS}}
+        </div>
+
+        <div id="slotPanel" role="tabpanel" aria-labelledby="{{ACTIVE_TAB_ID}}">
+          <div id="slotUyari" class="alert" role="alert" hidden></div>
+          <p id="slotDurum" class="slot-durum" aria-live="polite">Завантаження слотів...</p>
+          <div id="slotIzgara" class="slot-izgara-wrap" data-anahtar=""></div>
+        </div>
+
+        <div class="pencere-bilgi">
+          В'їзд можливий за 60 хв до початку вашого інтервалу та протягом 180 хв після його закінчення.
+        </div>
+
+        <div class="secim-ozet">
+          <span>Обрано:</span>
+          <strong id="secimMetin" aria-live="polite">Оберіть дату та часовий інтервал</strong>
+        </div>
+      </div>
+
+      <form id="randevuForm" class="card" method="POST" action="/randevu/al" novalidate>
+        <h2 class="card-title">2. Дані транспортного засобу та водія</h2>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="inCekici">Номер тягача <span class="req" aria-hidden="true">*</span></label>
+            <input id="inCekici" name="cekiciPlaka" type="text" required maxlength="20"
+                   autocapitalize="characters" autocorrect="off" spellcheck="false"
+                   autocomplete="off" placeholder="AA1234BB" enterkeyhint="next">
+          </div>
+
+          <div class="form-group">
+            <label for="inDorse">Номер причепа <span class="req" aria-hidden="true">*</span></label>
+            <input id="inDorse" name="dorsePlaka" type="text" required maxlength="20"
+                   autocapitalize="characters" autocorrect="off" spellcheck="false"
+                   autocomplete="off" placeholder="AA5678XX" enterkeyhint="next">
+            <label class="checkbox-inline" for="inDorseYok">
+              <input id="inDorseYok" name="dorseYok" type="checkbox">
+              <span>У мене немає причепа</span>
+            </label>
+          </div>
+        </div>
+
+        <fieldset class="form-fieldset">
+          <legend>Наявність вантажу <span class="req" aria-hidden="true">*</span></legend>
+          <div class="radio-row">
+            <label class="radio-card" for="yukVar">
+              <input id="yukVar" name="yuk" type="radio" value="1" aria-required="true" checked>
+              <span>З вантажем</span>
+            </label>
+            <label class="radio-card" for="yukYok">
+              <input id="yukYok" name="yuk" type="radio" value="0" aria-required="true">
+              <span>Без вантажу</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div id="belgeAlani" class="form-grid">
+          <div class="form-group">
+            <label for="inBelgeTuru">Тип документа <span class="req" aria-hidden="true">*</span></label>
+            <select id="inBelgeTuru" name="belgeTuruId" class="randevu-select" required>
+              <option value="">— Оберіть документ —</option>
+              {{BELGE_OPTIONS}}
+            </select>
+          </div>
+
+          <div id="mrnAlani" class="form-group" hidden>
+            <label for="inMrn">
+              <span id="mrnEtiket">Номер MRN</span>
+              <span id="karneEtiket" hidden>Номер книжки ATA / МДП</span>
+              <span class="req" aria-hidden="true">*</span>
+            </label>
+            <input id="inMrn" name="mrn" type="text" maxlength="30"
+                   autocapitalize="characters" autocorrect="off" spellcheck="false"
+                   autocomplete="off" placeholder="26TR00000000000000" enterkeyhint="next">
+            <span id="ipucuMrn" class="hint">Вкажіть номер митної декларації (MRN).</span>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label for="inKategori">Категорія <span class="req" aria-hidden="true">*</span></label>
+            <select id="inKategori" name="kategoriId" class="randevu-select" required>
+              <option value="">Оберіть категорію</option>
+              {{KATEGORI_OPTIONS}}
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label for="inUyruk">Громадянство</label>
+            <select id="inUyruk" name="uyrukId" class="randevu-select">
+              <option value="">—</option>
+              {{UYRUK_OPTIONS}}
+            </select>
+          </div>
+        </div>
+
+        <div class="form-grid">
+          <div id="countryField" class="form-group">
+            <label for="inCountry">Країна номера телефону <span class="req" aria-hidden="true">*</span></label>
+            <div class="country-panel">
+              <input id="countrySearch" type="search" class="country-search"
+                     placeholder="Пошук країни (UA, PL, TR...)" aria-label="Фільтр країн"
+                     autocorrect="off" autocapitalize="none" spellcheck="false">
+              <select id="inCountry" name="ulke" class="randevu-select" required>
+                {{COUNTRY_OPTIONS}}
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label for="inPhone">Номер телефону <span class="req" aria-hidden="true">*</span></label>
+            <input id="inPhone" name="telefon" type="tel" required maxlength="20"
+                   inputmode="tel" autocomplete="tel-national"
+                   placeholder="67 123 45 67" enterkeyhint="done">
+            <span class="hint">Введіть номер без коду країни (напр. 67 123 45 67).</span>
+          </div>
+        </div>
+
+        <fieldset class="form-fieldset">
+          <legend>Канал підтвердження</legend>
+          <div class="radio-row">
+            <label class="radio-card" for="kanalWhatsApp">
+              <input id="kanalWhatsApp" name="kanal" type="radio" value="whatsapp" checked>
+              <span>WhatsApp</span>
+            </label>
+            <label class="radio-card" for="kanalSms">
+              <input id="kanalSms" name="kanal" type="radio" value="sms" data-sms-onekler="+90" disabled>
+              <span>SMS (лише +90)</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <div class="uyari-kutusu">
+          <h2>Важливі правила TIR-парку Hamzabeyli</h2>
+          <ol>
+            <li>Запис прив'язується до конкретного номера тягача та причепа.</li>
+            <li>В'їзд на територію дозволено за 60 хв до початку інтервалу та до 180 хв після його закінчення.</li>
+            <li>Переконайтеся, що обрано правильний митний пункт: <strong>Hamzabeyli</strong>.</li>
+            <li>Невірний MRN або невідповідність документів можуть призвести до анулювання запису.</li>
+            <li>Код підтвердження дійсний лише протягом часу утримання слота.</li>
+          </ol>
+          <label class="checkbox-inline" for="inUyari">
+            <input id="inUyari" name="uyarilarOnaylandi" type="checkbox" required>
+            <span>Прочитав(ла) і погоджуюся з правилами.</span>
+          </label>
+        </div>
+
+        <div class="turnstile-wrap">
+          <div id="turnstile" class="cf-turnstile"
+               data-action="baslat" data-theme="light" data-size="flexible"></div>
+        </div>
+
+        <div id="formHata" class="alert" role="alert" hidden></div>
+
+        <div class="form-actions">
+          <button id="btnGonder" type="submit" class="btn-primary">Надіслати код у WhatsApp</button>
+        </div>
+      </form>
+    </section>
+
+    <dialog id="kapiOnay" aria-labelledby="kapiOnayBaslik">
+      <div class="dialog-body">
+        <h2 id="kapiOnayBaslik">Підтвердження митного пункту</h2>
+        <p class="dialog-park">Митний пункт: <strong>Hamzabeyli</strong></p>
+        <p id="kapiOnayZaman" class="dialog-zaman"></p>
+        <p class="dialog-warn">Записи на неправильний митний пункт вважаються недійсними.</p>
+        <label class="checkbox-inline" for="inKapiOnay">
+          <input id="inKapiOnay" type="checkbox">
+          <span>Я перевірив(ла) митний пункт і підтверджую.</span>
+        </label>
+        <div class="dialog-actions">
+          <button type="button" id="btnKapiIptal" class="btn-secondary">Змінити митний пункт</button>
+          <button type="button" id="btnKapiEvet" class="btn-primary" disabled>Так, продовжити</button>
+        </div>
+      </div>
+    </dialog>
+
+    <section id="viewOtp" class="card" hidden aria-labelledby="otpBaslik">
+      <h2 id="otpBaslik" class="card-title" tabindex="-1">Підтвердження коду</h2>
+      <p id="otpAciklama">Введіть 6-значний код підтвердження, надісланий у WhatsApp.</p>
+      <p id="otpNumaraNot" class="hint"></p>
+      <p id="otpKalan" class="otp-kalan" aria-live="polite"></p>
+
+      <form id="otpForm" method="POST" action="/randevu/al?handler=Dogrula" novalidate>
+        <div class="form-group otp-group">
+          <label for="inKod">Код підтвердження <span class="req" aria-hidden="true">*</span></label>
+          <input id="inKod" name="kod" type="text" inputmode="numeric"
+                 autocomplete="one-time-code" maxlength="6"
+                 autocorrect="off" autocapitalize="none" spellcheck="false"
+                 placeholder="123456" required enterkeyhint="done">
+        </div>
+
+        <div id="otpHata" class="alert" role="alert" hidden></div>
+        <div id="otpBilgi" class="info-box" role="status" hidden></div>
+
+        <div class="otp-actions">
+          <button id="btnDogrula" type="submit" class="btn-primary">Підтвердити код</button>
+          <button id="btnTekrar" type="button" class="btn-secondary">Надіслати код повторно</button>
+        </div>
+      </form>
+    </section>
+
+    <section id="viewDone" class="card" hidden aria-labelledby="onayBaslik">
+      <h2 id="onayBaslik" class="card-title onay-title" tabindex="-1">Ваш запис підтверджено</h2>
+      <p id="onayKapi" class="onay-kapi">Hamzabeyli</p>
+      <p id="onayBildirimNot" class="hint"></p>
+      <div id="onayOzet" class="onay-ozet"></div>
+      <div class="qr-box">
+        <img id="qrImg" alt="QR-код запису" width="160" height="160">
+        <div class="qr-actions">
+          <a id="qrLink" href="#" target="_blank" rel="noopener">Відкрити посилання запису</a>
+          <div class="qr-buttons">
+            <button type="button" id="btnKopyala" class="btn-secondary">Скопіювати номер</button>
+            <button type="button" data-yazdir class="btn-secondary">Друк</button>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="footer-inner">
+      <span>GTI Gümrük ve Turizm İşletmeleri A.Ş. · Mock-стенд для локальної перевірки TirParklariMonitor</span>
+    </div>
+  </footer>
+</body>
+</html>
