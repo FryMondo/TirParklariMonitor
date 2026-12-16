@@ -4,7 +4,7 @@
   "description": "",
   "main": "index.js",
   "scripts": {
-    "test": "vitest run --pool=threads",
+    "test": "vitest run",
     "start": "node --use-system-ca --import tsx src/index.ts",
     "once": "node --use-system-ca --import tsx src/index.ts --once",
     "watch:period": "node --use-system-ca --import tsx src/index.ts --period",
