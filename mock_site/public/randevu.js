@@ -44,7 +44,11 @@
   const kanalSms = document.getElementById('kanalSms');
   const inUyari = document.getElementById('inUyari');
   const turnstileBox = document.getElementById('turnstile');
+  const turnstileNote = document.getElementById('turnstileNote');
   const formHata = document.getElementById('formHata');
+  const editModeBanner = document.getElementById('editModeBanner');
+  const mockStatusBadges = document.getElementById('mockStatusBadges');
+  const adminDrawer = document.getElementById('adminDrawer');
 
   const kapiOnay = document.getElementById('kapiOnay');
   const kapiOnayZaman = document.getElementById('kapiOnayZaman');
@@ -90,7 +94,19 @@
     holdTimerId: null,
     refreshTimerId: null,
     lastBookingCode: '',
+    validationEnabled: app.dataset.validationEnabled !== 'false',
+    otpMode: app.dataset.otpMode || 'fixed',
+    fixedOtp: app.dataset.defaultOtp || '123456',
+    dataSource: app.dataset.dataSource || 'mock',
+    turnstileMode: app.dataset.turnstileMode || 'off',
+    turnstileSiteKey: app.dataset.turnstileSitekey || '',
+    editMode: false,
+    turnstileWidgetId: null,
+    turnstileScriptPromise: null,
   };
+
+  const adminChannel =
+    typeof BroadcastChannel === 'function' ? new BroadcastChannel('tirparklari-mock-admin') : null;
 
   window.addEventListener('pageshow', (event) => {
     if (event.persisted) window.location.reload();
@@ -143,31 +159,135 @@
     if (typeof control.focus === 'function') control.focus();
   }
 
-  function ensureTurnstileStub() {
-    if (!turnstileBox) return;
-    if (!turnstileBox.querySelector('input[name="cf-turnstile-response"]')) {
-      turnstileBox.innerHTML = '';
-      const badge = document.createElement('div');
-      badge.className = 'turnstile-stub';
-      const dot = document.createElement('span');
-      dot.className = 'turnstile-dot';
-      dot.setAttribute('aria-hidden', 'true');
-      const label = document.createElement('span');
-      label.textContent = 'Cloudflare Turnstile (локальна заглушка: пройдено)';
-      const hidden = document.createElement('input');
-      hidden.type = 'hidden';
-      hidden.name = 'cf-turnstile-response';
-      hidden.value = 'mock-local-token';
-      badge.append(dot, label, hidden);
-      turnstileBox.appendChild(badge);
+  function renderStatusBadges() {
+    if (!mockStatusBadges) return;
+    const badges = [];
+    if (durum.dataSource === 'proxy') {
+      badges.push('<span class="status-pill is-proxy">Proxy реальних даних</span>');
     }
-    if (!window.turnstile) {
-      window.turnstile = {
-        reset() {
-          const input = turnstileBox.querySelector('input[name="cf-turnstile-response"]');
-          if (input) input.value = 'mock-local-token';
-        },
-      };
+    if (!durum.validationEnabled) {
+      badges.push('<span class="status-pill is-warn">Спрощена валідація</span>');
+    }
+    if (durum.editMode) {
+      badges.push('<span class="status-pill is-edit">Редагування слотів</span>');
+    }
+    if (durum.turnstileMode !== 'off') {
+      badges.push(`<span class="status-pill">Turnstile: ${durum.turnstileMode}</span>`);
+    }
+    mockStatusBadges.innerHTML = badges.join('');
+  }
+
+  function isAdminDrawerOpen() {
+    if (!adminDrawer) return false;
+    try {
+      if (adminDrawer.matches(':popover-open')) return true;
+    } catch {
+      // ignore
+    }
+    return adminDrawer.hasAttribute('open');
+  }
+
+  function renderTurnstileStub() {
+    if (!turnstileBox) return;
+    turnstileBox.innerHTML = '';
+    const badge = document.createElement('div');
+    badge.className = 'turnstile-stub';
+    const dot = document.createElement('span');
+    dot.className = 'turnstile-dot';
+    dot.setAttribute('aria-hidden', 'true');
+    const label = document.createElement('span');
+    label.textContent = 'Cloudflare Turnstile (локальна заглушка: пройдено)';
+    const hidden = document.createElement('input');
+    hidden.type = 'hidden';
+    hidden.name = 'cf-turnstile-response';
+    hidden.value = 'mock-local-token';
+    badge.append(dot, label, hidden);
+    turnstileBox.appendChild(badge);
+    if (turnstileNote) {
+      turnstileNote.hidden = true;
+      turnstileNote.textContent = '';
+    }
+  }
+
+  function loadCloudflareTurnstileScript() {
+    if (window.turnstile && typeof window.turnstile.render === 'function') {
+      return Promise.resolve();
+    }
+    if (durum.turnstileScriptPromise) return durum.turnstileScriptPromise;
+    durum.turnstileScriptPromise = new Promise((resolve, reject) => {
+      const existing = document.querySelector('script[data-cf-turnstile-api]');
+      if (existing) {
+        existing.addEventListener('load', () => resolve(), { once: true });
+        existing.addEventListener('error', () => reject(new Error('Turnstile script failed')), { once: true });
+        return;
+      }
+      const script = document.createElement('script');
+      script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+      script.async = true;
+      script.defer = true;
+      script.dataset.cfTurnstileApi = '1';
+      script.addEventListener('load', () => resolve(), { once: true });
+      script.addEventListener('error', () => reject(new Error('Turnstile script failed')), { once: true });
+      document.head.appendChild(script);
+    });
+    return durum.turnstileScriptPromise;
+  }
+
+  async function initTurnstileWidget() {
+    if (!turnstileBox) return;
+    if (durum.turnstileMode === 'off') {
+      durum.turnstileWidgetId = null;
+      renderTurnstileStub();
+      return;
+    }
+
+    if (!durum.turnstileSiteKey) {
+      durum.turnstileWidgetId = null;
+      turnstileBox.innerHTML = '';
+      if (turnstileNote) {
+        turnstileNote.textContent =
+          'Для режиму "custom" не задано TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY у .env.';
+        turnstileNote.hidden = false;
+      }
+      return;
+    }
+
+    if (turnstileNote) {
+      turnstileNote.textContent = `Cloudflare Turnstile (${durum.turnstileMode}) · Site Key: ${durum.turnstileSiteKey}`;
+      turnstileNote.hidden = false;
+    }
+
+    try {
+      await loadCloudflareTurnstileScript();
+      if (durum.turnstileMode === 'off') {
+        renderTurnstileStub();
+        return;
+      }
+      turnstileBox.innerHTML = '';
+      if (window.turnstile && typeof window.turnstile.render === 'function') {
+        durum.turnstileWidgetId = window.turnstile.render(turnstileBox, {
+          sitekey: durum.turnstileSiteKey,
+          action: 'baslat',
+          theme: 'light',
+          size: 'flexible',
+        });
+      }
+    } catch {
+      if (turnstileNote) {
+        turnstileNote.textContent = 'Не вдалося завантажити скрипт Cloudflare Turnstile (api.js).';
+        turnstileNote.hidden = false;
+      }
+    }
+  }
+
+  function resetTurnstile() {
+    if (durum.turnstileMode === 'off') {
+      const input = turnstileBox?.querySelector('input[name="cf-turnstile-response"]');
+      if (input) input.value = 'mock-local-token';
+      return;
+    }
+    if (durum.turnstileWidgetId !== null && window.turnstile && typeof window.turnstile.reset === 'function') {
+      window.turnstile.reset(durum.turnstileWidgetId);
     }
   }
 
@@ -246,7 +366,7 @@
 
         if (!available) {
           btn.classList.add('slot-dolu');
-          btn.disabled = true;
+          if (!durum.editMode) btn.disabled = true;
         } else if (s.kapasite > 0 && s.kalan * 3 <= s.kapasite) {
           btn.classList.add('slot-az');
         } else {
@@ -263,7 +383,12 @@
         spanYer.textContent = available ? `${s.kalan} місць` : 'Зайнято';
 
         btn.append(spanSaat, spanYer);
-        btn.addEventListener('click', () => {
+        btn.addEventListener('click', (event) => {
+          if (durum.editMode) {
+            const nextKalan = event.shiftKey ? 0 : s.kalan === 0 ? 2 : s.kalan <= 2 ? 5 : 0;
+            void editSlotFromGrid(s.baslangicDakika, nextKalan);
+            return;
+          }
           if (btn.disabled) return;
           slotIzgara.querySelectorAll('.slot[aria-pressed="true"]').forEach((other) => {
             other.setAttribute('aria-pressed', 'false');
@@ -273,6 +398,12 @@
           durum.secilenSaat = saat;
           updateSummary();
           showAlert(slotUyari, '');
+        });
+
+        btn.addEventListener('contextmenu', (event) => {
+          if (!durum.editMode) return;
+          event.preventDefault();
+          void editSlotFromGrid(s.baslangicDakika, 0);
         });
 
         grid.appendChild(btn);
@@ -296,6 +427,32 @@
     }
   }
 
+  async function editSlotFromGrid(baslangicDakika, nextKalan) {
+    if (!durum.gun) return;
+    try {
+      const res = await fetch('/admin/api/slot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({
+          date: durum.gun,
+          baslangicDakika,
+          kalan: nextKalan,
+          acik: nextKalan > 0,
+          kapali: false,
+        }),
+      });
+      const json = await res.json();
+      if (!res.ok || !json.ok) {
+        showAlert(slotUyari, json.ayrinti || 'Не вдалося оновити слот.');
+        return;
+      }
+      if (json.availability) renderSlots(json.availability);
+      adminChannel?.postMessage({ type: 'slots', at: Date.now() });
+    } catch {
+      showAlert(slotUyari, 'Помилка мережі під час редагування слота.');
+    }
+  }
+
   async function loadAvailability(gun) {
     if (!gun) return;
     const reqId = ++durum.istek;
@@ -306,6 +463,10 @@
         cache: 'no-store',
       });
       if (res.status === 429) {
+        if (isAdminDrawerOpen() || durum.editMode) {
+          showAlert(slotUyari, 'HTTP 429 — Rate Limit (активна симуляція збоїв або перевантаження).');
+          return;
+        }
         window.location.assign(yogunUrl);
         return;
       }
@@ -490,48 +651,52 @@
       slotIzgara.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return false;
     }
-    inCekici.value = inCekici.value.trim().toUpperCase();
-    if (!inCekici.value) {
-      setFieldError(inCekici, 'Введіть номер тягача.');
-      return false;
-    }
-    if (!inDorseYok.checked) {
-      inDorse.value = inDorse.value.trim().toUpperCase();
-      if (!inDorse.value) {
-        setFieldError(inDorse, 'Введіть номер причепа або відмітьте, що причепа немає.');
+
+    if (durum.validationEnabled) {
+      inCekici.value = inCekici.value.trim().toUpperCase();
+      if (!inCekici.value) {
+        setFieldError(inCekici, 'Введіть номер тягача.');
+        return false;
+      }
+      if (!inDorseYok.checked) {
+        inDorse.value = inDorse.value.trim().toUpperCase();
+        if (!inDorse.value) {
+          setFieldError(inDorse, 'Введіть номер причепа або відмітьте, що причепа немає.');
+          return false;
+        }
+      }
+      if (!yukVar.checked && !yukYok.checked) {
+        setFieldError(yukVar, 'Оберіть наявність вантажу.');
+        return false;
+      }
+      if (yukVar.checked) {
+        if (!inBelgeTuru.value) {
+          setFieldError(inBelgeTuru, 'Оберіть тип документа.');
+          return false;
+        }
+        const opt = inBelgeTuru.options[inBelgeTuru.selectedIndex];
+        const isKarne = opt?.dataset.mrn === '0';
+        inMrn.value = inMrn.value.trim().toUpperCase();
+        if (!inMrn.value || (isKarne && !/\d/.test(inMrn.value))) {
+          setFieldError(inMrn, isKarne ? 'Введіть номер книжки (мінімум 1 цифра).' : 'Введіть номер MRN.');
+          return false;
+        }
+      }
+      if (!inKategori.value) {
+        setFieldError(inKategori, 'Оберіть категорію транспортного засобу.');
+        return false;
+      }
+      const phoneDigits = inPhone.value.replace(/\D/g, '');
+      if (phoneDigits.length < 6) {
+        setFieldError(inPhone, 'Введіть коректний номер телефону.');
+        return false;
+      }
+      if (!inUyari.checked) {
+        setFieldError(inUyari, 'Потрібно погодитися з правилами TIR-парку.');
         return false;
       }
     }
-    if (!yukVar.checked && !yukYok.checked) {
-      setFieldError(yukVar, 'Оберіть наявність вантажу.');
-      return false;
-    }
-    if (yukVar.checked) {
-      if (!inBelgeTuru.value) {
-        setFieldError(inBelgeTuru, 'Оберіть тип документа.');
-        return false;
-      }
-      const opt = inBelgeTuru.options[inBelgeTuru.selectedIndex];
-      const isKarne = opt?.dataset.mrn === '0';
-      inMrn.value = inMrn.value.trim().toUpperCase();
-      if (!inMrn.value || (isKarne && !/\d/.test(inMrn.value))) {
-        setFieldError(inMrn, isKarne ? 'Введіть номер книжки (мінімум 1 цифра).' : 'Введіть номер MRN.');
-        return false;
-      }
-    }
-    if (!inKategori.value) {
-      setFieldError(inKategori, 'Оберіть категорію транспортного засобу.');
-      return false;
-    }
-    const phoneDigits = inPhone.value.replace(/\D/g, '');
-    if (phoneDigits.length < 6) {
-      setFieldError(inPhone, 'Введіть коректний номер телефону.');
-      return false;
-    }
-    if (!inUyari.checked) {
-      setFieldError(inUyari, 'Потрібно погодитися з правилами TIR-парку.');
-      return false;
-    }
+
     if (!getTurnstileToken()) {
       showAlert(formHata, 'Не пройдено захисну перевірку Turnstile (captcha_failed).');
       return false;
@@ -582,19 +747,7 @@
     kapiOnay.close();
   });
 
-  randevuForm?.addEventListener('submit', (e) => {
-    e.preventDefault();
-    showAlert(formUst, '');
-    if (!validateFormBeforeDialog()) return;
-    kapiOnayZaman.textContent = `${durum.etiket || durum.gun} · ${durum.secilenSaat}`;
-    inKapiOnay.checked = false;
-    btnKapiEvet.disabled = true;
-    kapiOnay.showModal();
-  });
-
-  btnKapiEvet?.addEventListener('click', async () => {
-    if (!inKapiOnay.checked) return;
-    btnKapiEvet.disabled = true;
+  async function submitBaslat() {
     const token = getTurnstileToken();
     const payload = {
       site: app.dataset.site || 'hamzabeyli',
@@ -617,18 +770,18 @@
 
     try {
       const result = await postHandler('Baslat', payload, token);
-      window.turnstile?.reset?.('#turnstile');
+      resetTurnstile();
       if (!result) return;
       const { json } = result;
       if (!json.ok) {
-        kapiOnay.close();
+        if (kapiOnay.open) kapiOnay.close();
         showAlert(formHata, json.ayrinti || `Помилка: ${json.hata}`);
         if (json.hata === 'slot_full' || json.hata === 'slot_expired') {
           void loadAvailability(durum.gun);
         }
         return;
       }
-      kapiOnay.close();
+      if (kapiOnay.open) kapiOnay.close();
       durum.otpId = json.otpId;
       viewForm.hidden = true;
       viewOtp.hidden = false;
@@ -637,14 +790,39 @@
       showAlert(otpBilgi, '');
       inKod.value = '';
       if (otpNumaraNot) {
-        otpNumaraNot.textContent = `Код надіслано на номер ${json.maskeliTelefon} (тестовий код: ${app.dataset.defaultOtp || '123456'}).`;
+        const otpHint =
+          durum.otpMode === 'random'
+            ? 'код згенеровано випадково — дивіться в адмін-панелі'
+            : `тестовий код: ${durum.fixedOtp}`;
+        otpNumaraNot.textContent = `Код надіслано на номер ${json.maskeliTelefon} (${otpHint}).`;
       }
       startHoldTimer(json.tutmaKalanSaniye || 360, json.tekrarKalanSaniye || 60);
+      adminChannel?.postMessage({ type: 'holds', at: Date.now() });
       inKod.focus();
     } catch {
-      kapiOnay.close();
+      if (kapiOnay.open) kapiOnay.close();
       showAlert(formHata, 'Мережева помилка під час надсилання заявки.');
     }
+  }
+
+  randevuForm?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    showAlert(formUst, '');
+    if (!validateFormBeforeDialog()) return;
+    if (!durum.validationEnabled) {
+      void submitBaslat();
+      return;
+    }
+    kapiOnayZaman.textContent = `${durum.etiket || durum.gun} · ${durum.secilenSaat}`;
+    inKapiOnay.checked = false;
+    btnKapiEvet.disabled = true;
+    kapiOnay.showModal();
+  });
+
+  btnKapiEvet?.addEventListener('click', async () => {
+    if (!inKapiOnay.checked) return;
+    btnKapiEvet.disabled = true;
+    await submitBaslat();
   });
 
   inKod?.addEventListener('input', () => {
@@ -760,8 +938,62 @@
     }
   });
 
+  async function syncRuntime() {
+    try {
+      const res = await fetch('/api/v1/mock/runtime', { cache: 'no-store' });
+      if (!res.ok) return;
+      const rt = await res.json();
+      durum.validationEnabled = Boolean(rt.validationEnabled);
+      durum.otpMode = rt.otpMode || 'fixed';
+      durum.fixedOtp = rt.fixedOtp || '123456';
+      durum.dataSource = rt.dataSource || 'mock';
+      const tsChanged =
+        rt.turnstile &&
+        (rt.turnstile.mode !== durum.turnstileMode || rt.turnstile.siteKey !== durum.turnstileSiteKey);
+      if (rt.turnstile) {
+        durum.turnstileMode = rt.turnstile.mode;
+        durum.turnstileSiteKey = rt.turnstile.siteKey || '';
+      }
+      renderStatusBadges();
+      if (tsChanged) {
+        await initTurnstileWidget();
+      }
+    } catch {
+      // Ignore transient runtime sync error
+    }
+  }
+
+  function setEditMode(enabled) {
+    durum.editMode = Boolean(enabled);
+    slotIzgara?.classList.toggle('is-edit-mode', durum.editMode);
+    if (editModeBanner) editModeBanner.hidden = !durum.editMode;
+    renderStatusBadges();
+    if (durum.gun) void loadAvailability(durum.gun);
+  }
+
+  window.MockRandevu = {
+    setEditMode,
+    getEditMode: () => durum.editMode,
+    getSelectedDate: () => durum.gun,
+    refreshAvailability: () => (durum.gun ? loadAvailability(durum.gun) : Promise.resolve()),
+    syncRuntime,
+  };
+
+  if (adminChannel) {
+    adminChannel.addEventListener('message', (event) => {
+      const type = event.data?.type || 'all';
+      if (type === 'config' || type === 'all') {
+        void syncRuntime();
+      }
+      if (!viewForm.hidden && durum.gun) {
+        void loadAvailability(durum.gun);
+      }
+    });
+  }
+
   // Init
-  ensureTurnstileStub();
+  renderStatusBadges();
+  void initTurnstileWidget();
   syncCargoFields();
   syncSmsAvailability();
 

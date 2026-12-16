@@ -6,6 +6,7 @@
   <title>Запис на в'їзд — Hamzabeyli | Tır Parkları (Mock)</title>
   <link rel="stylesheet" href="/css/site.css">
   <script src="/js/randevu.js" defer></script>
+  <script src="/js/admin.js" defer></script>
 </head>
 <body>
   <header class="topbar">
@@ -16,6 +17,8 @@
         <span class="mock-pill" title="Локальний тестовий стенд">MOCK-СТЕНД</span>
       </div>
       <div class="topbar-right">
+        <button type="button" id="btnAdminDrawer" class="btn-admin-toggle" aria-expanded="false" aria-controls="adminDrawer">Адмін-панель</button>
+        <a href="/admin" class="btn-admin-link" target="_blank" rel="noopener">/admin ↗</a>
         <label class="visually-hidden" for="langMenu">Мова</label>
         <select id="langMenu" class="lang-select" aria-label="Мова інтерфейсу">
           <option value="uk" selected>Українська (uk)</option>
@@ -38,7 +41,12 @@
         data-musaitlik="/api/v1/randevu/musaitlik/hamzabeyli"
         data-post="/randevu/al"
         data-yogun="/randevu/yogun?lang=uk"
-        data-default-otp="{{DEFAULT_OTP}}">
+        data-default-otp="{{DEFAULT_OTP}}"
+        data-validation-enabled="{{VALIDATION_ENABLED}}"
+        data-otp-mode="{{OTP_MODE}}"
+        data-turnstile-mode="{{TURNSTILE_MODE}}"
+        data-turnstile-sitekey="{{TURNSTILE_SITEKEY}}"
+        data-data-source="{{DATA_SOURCE}}">
     <input name="__RequestVerificationToken" type="hidden" value="{{CSRF_TOKEN}}">
 
     <div class="page-head">
@@ -46,6 +54,7 @@
         <h1>Запис на в'їзд</h1>
         <p class="page-desc">Hamzabeyli · Локальний Mock-стенд</p>
       </div>
+      <div id="mockStatusBadges" class="mock-status-badges" aria-live="polite"></div>
     </div>
 
     <ol class="randevu-adimlar" aria-label="Етапи запису">
@@ -74,6 +83,9 @@
         </div>
 
         <div id="slotPanel" role="tabpanel" aria-labelledby="{{ACTIVE_TAB_ID}}">
+          <div id="editModeBanner" class="info-box edit-mode-banner" hidden>
+            Режим редагування слотів кліком увімкнено: клік перемикає 0 → 2 → 5 → 0, Shift+клік або ПКМ — зайняти (0).
+          </div>
           <div id="slotUyari" class="alert" role="alert" hidden></div>
           <p id="slotDurum" class="slot-durum" aria-live="polite">Завантаження слотів...</p>
           <div id="slotIzgara" class="slot-izgara-wrap" data-anahtar=""></div>
@@ -220,6 +232,7 @@
         <div class="turnstile-wrap">
           <div id="turnstile" class="cf-turnstile"
                data-action="baslat" data-theme="light" data-size="flexible"></div>
+          <p id="turnstileNote" class="hint" hidden></p>
         </div>
 
         <div id="formHata" class="alert" role="alert" hidden></div>
@@ -289,6 +302,19 @@
       </div>
     </section>
   </main>
+
+  <dialog id="adminDrawer" class="admin-drawer" popover="manual" aria-labelledby="adminDrawerTitle">
+    <div class="admin-drawer-head">
+      <div>
+        <h2 id="adminDrawerTitle">Адмін-панель Mock</h2>
+        <a href="/admin" target="_blank" rel="noopener" class="hint">Відкрити повноекранно (/admin ↗)</a>
+      </div>
+      <button type="button" id="btnAdminDrawerClose" class="btn-secondary btn-drawer-close" aria-label="Закрити адмін-панель" autofocus>Закрити ✕</button>
+    </div>
+    <div id="adminDrawerBody" class="admin-drawer-body">
+      <p class="slot-durum">Завантаження...</p>
+    </div>
+  </dialog>
 
   <footer class="footer">
     <div class="footer-inner">
