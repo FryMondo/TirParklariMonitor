@@ -1,26 +1,187 @@
 import { appendFileSync, existsSync, mkdirSync, readdirSync, renameSync, statSync, unlinkSync } from 'node:fs';
 import { join } from 'node:path';
+import type { LogLevel } from './config.js';
+import { istanbulDate } from './core.js';
 
-export class Logger {
-  constructor(private readonly retentionDays:number, private readonly dir='logs') {mkdirSync(dir,{recursive:true});}
-  write(kind:'monitor'|'users',message:string,now=new Date()):void {
-    const path=join(this.dir,`${kind}.log`), day=now.toISOString().slice(0,10);
-    if(existsSync(path)) {
-      const modified=statSync(path).mtime;
-      const oldDay=modified.toISOString().slice(0,10);
-      if(oldDay<day) {
-        let suffix=0, rotated=join(this.dir,`${kind}.${oldDay}.log`);
-        while(existsSync(rotated)) rotated=join(this.dir,`${kind}.${oldDay}.${++suffix}.log`);
-        renameSync(path,rotated);
+export type LogComponent = 'app' | 'http' | 'monitor' | 'tg_bot' | 'live' | 'browser' | 'turnstile' | 'mock';
+export type LogKind = 'monitor' | 'users';
+
+export type LoggerOptions = {
+  retentionDays?: number;
+  dir?: string;
+  level?: LogLevel;
+  echoToConsole?: boolean;
+  secrets?: readonly string[];
+};
+
+const LEVEL_PRIORITY: Record<LogLevel, number> = {
+  debug: 10,
+  info: 20,
+  warn: 30,
+  error: 40,
+};
+
+function istanbulParts(now: Date): Record<string, string> {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Istanbul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  }).formatToParts(now);
+  const map: Record<string, string> = {};
+  for (const part of parts) {
+    if (part.type !== 'literal') map[part.type] = part.value;
+  }
+  return map;
+}
+
+export function formatLogTimestamp(now = new Date()): string {
+  const p = istanbulParts(now);
+  return `${p.year}-${p.month}-${p.day} ${p.hour}:${p.minute}:${p.second} +03:00`;
+}
+
+export function formatIsoIstanbul(now = new Date()): string {
+  const p = istanbulParts(now);
+  const ms = String(now.getMilliseconds()).padStart(3, '0');
+  return `${p.year}-${p.month}-${p.day}T${p.hour}:${p.minute}:${p.second}.${ms}+03:00`;
+}
+
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms)) return '0 мс';
+  const clamped = Math.max(0, ms);
+  if (clamped < 1000) return `${Math.round(clamped)} мс`;
+  if (clamped < 60_000) {
+    const secs = Number((clamped / 1000).toFixed(clamped < 10_000 ? 2 : 1));
+    return `${secs} с`;
+  }
+  const totalSec = Math.round(clamped / 1000);
+  const m = Math.floor(totalSec / 60);
+  const s = totalSec % 60;
+  return s === 0 ? `${m} хв` : `${m} хв ${s} с`;
+}
+
+export function redactSecrets(text: string, extraSecrets?: readonly string[]): string {
+  let result = text.replace(/\b\d{6,}:[A-Za-z0-9_-]{20,}\b/g, '[REDACTED_TOKEN]');
+  if (extraSecrets) {
+    for (const secret of extraSecrets) {
+      if (secret && secret.length > 0) {
+        result = result.split(secret).join('[REDACTED]');
       }
     }
-    appendFileSync(path,`[${now.toISOString()}] ${message}\n`,'utf8');
   }
-  cleanup(now=new Date()):void {
-    const cutoff=now.valueOf()-this.retentionDays*86400000;
-    for(const name of readdirSync(this.dir)) {
-      if(!/^(monitor|users)\.\d{4}-\d{2}-\d{2}(?:\.\d+)?\.log$/.test(name)) continue;
-      const path=join(this.dir,name); if(statSync(path).mtimeMs<cutoff) unlinkSync(path);
+  return result;
+}
+
+export function formatError(err: unknown, extraSecrets?: readonly string[]): string {
+  const raw = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
+  return redactSecrets(raw, extraSecrets);
+}
+
+export function maskPhone(phone: string): string {
+  const digits = phone.replace(/\D/g, '');
+  if (digits.length <= 4) return '***';
+  return `***${digits.slice(-4)}`;
+}
+
+export class Logger {
+  private readonly retentionDays: number;
+  private readonly dir: string;
+  private readonly level: LogLevel;
+  private readonly echoToConsole: boolean;
+  private readonly secrets: readonly string[];
+
+  constructor(options?: LoggerOptions);
+  constructor(retentionDays: number, dir?: string, level?: LogLevel);
+  constructor(
+    optionsOrRetention: LoggerOptions | number = {},
+    legacyDir?: string,
+    legacyLevel?: LogLevel,
+  ) {
+    if (typeof optionsOrRetention === 'number') {
+      this.retentionDays = optionsOrRetention;
+      this.dir = legacyDir ?? 'logs';
+      this.level = legacyLevel ?? 'info';
+      this.echoToConsole = false;
+      this.secrets = this.defaultEnvSecrets();
+    } else {
+      this.retentionDays = optionsOrRetention.retentionDays ?? 30;
+      this.dir = optionsOrRetention.dir ?? 'logs';
+      this.level = optionsOrRetention.level ?? 'info';
+      this.echoToConsole = optionsOrRetention.echoToConsole ?? false;
+      this.secrets = [
+        ...this.defaultEnvSecrets(),
+        ...(optionsOrRetention.secrets ?? []).filter(Boolean),
+      ];
+    }
+    mkdirSync(this.dir, { recursive: true });
+  }
+
+  private defaultEnvSecrets(): string[] {
+    const candidates = [process.env.TELEGRAM_BOT_TOKEN, process.env.TURNSTILE_SECRET_KEY];
+    return candidates.map((s) => s?.trim() ?? '').filter((s) => s.length > 0);
+  }
+
+  log(level: LogLevel, component: LogComponent, message: string, now = new Date(), kind: LogKind = 'monitor'): void {
+    if (LEVEL_PRIORITY[level] < LEVEL_PRIORITY[this.level]) return;
+    const path = join(this.dir, `${kind}.log`);
+    const day = istanbulDate(now);
+    if (existsSync(path)) {
+      const modified = statSync(path).mtime;
+      const oldDay = istanbulDate(modified);
+      if (oldDay < day) {
+        let suffix = 0;
+        let rotated = join(this.dir, `${kind}.${oldDay}.log`);
+        while (existsSync(rotated)) {
+          rotated = join(this.dir, `${kind}.${oldDay}.${++suffix}.log`);
+        }
+        renameSync(path, rotated);
+      }
+    }
+    const clean = redactSecrets(message, this.secrets);
+    const line = `[${formatLogTimestamp(now)}] [${level.toUpperCase()}] [${component}] ${clean}`;
+    appendFileSync(path, `${line}\n`, 'utf8');
+    if (this.echoToConsole && kind === 'monitor') {
+      if (level === 'error') console.error(line);
+      else console.log(line);
+    }
+  }
+
+  debug(component: LogComponent, message: string, now?: Date): void {
+    this.log('debug', component, message, now, 'monitor');
+  }
+
+  info(component: LogComponent, message: string, now?: Date): void {
+    this.log('info', component, message, now, 'monitor');
+  }
+
+  warn(component: LogComponent, message: string, now?: Date): void {
+    this.log('warn', component, message, now, 'monitor');
+  }
+
+  error(component: LogComponent, message: string, now?: Date): void {
+    this.log('error', component, message, now, 'monitor');
+  }
+
+  user(message: string, level: LogLevel = 'info', now?: Date): void {
+    this.log(level, 'tg_bot', message, now, 'users');
+  }
+
+  write(kind: LogKind, message: string, now = new Date()): void {
+    this.log('info', kind === 'users' ? 'tg_bot' : 'monitor', message, now, kind);
+  }
+
+  cleanup(now = new Date()): void {
+    const cutoff = now.valueOf() - this.retentionDays * 86_400_000;
+    for (const name of readdirSync(this.dir)) {
+      const isRotatedLog = /^(monitor|users)\.\d{4}-\d{2}-\d{2}(?:\.\d+)?\.log$/.test(name);
+      const isRotatedMetrics = /^metrics\.\d{4}-\d{2}-\d{2}(?:\.\d+)?\.jsonl$/.test(name);
+      if (!isRotatedLog && !isRotatedMetrics) continue;
+      const path = join(this.dir, name);
+      if (statSync(path).mtimeMs < cutoff) unlinkSync(path);
     }
   }
 }

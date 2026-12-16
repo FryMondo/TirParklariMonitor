@@ -29,7 +29,6 @@ export function evaluateCandidate(job:LiveJob,result:Result,now:Date){
   const matching=matchingSlots(job,slots,now);
   const reason = result.state!=='fresh' || result.restored ? 'not_fresh' :
     result.data?.gun!==job.date ? 'wrong_or_missing_date' :
-    result.recovery?.phase!=='normal' ? 'recovery_in_progress' :
     matching.length ? 'accepted' : 'no_matching_slot';
   return {available,matching:matching.length,reason,slot:reason==='accepted'?matching[0]:undefined};
 }

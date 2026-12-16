@@ -47,17 +47,17 @@ describe('SQLite та спільний монітор',()=>{
       const id=repo.create(u,'PERIOD',first,0,1440,'ACTIVE',false,0);
       repo.create(u,'PERIOD',second,0,1440,'ACTIVE',false,0);
       let count=1, fail=false;
-      const config={...cfg,periodInterval:10000,timeout:10000,delay:1000};
+      const config={...cfg,periodInterval:10000,timeout:10000,delay:1000,respectRetryAfter:true};
       const client=vi.fn(async(day:string)=>{
         if(day===second && fail) {
           await new Promise(resolve=>setTimeout(resolve,10000));
-          if(error==='rate_limit') throw new HttpError('HTTP 429',429);
+          if(error==='rate_limit') throw new HttpError('HTTP 429',429,300000);
           throw new HttpError('тайм-аут',0,0,true,false,'timeout');
         }
         return {...response(count),gun:day};
       });
       const signal=new AbortController().signal;
-      const requests=new RequestCoordinator({...config,signal,client,wait:ms=>new Promise(resolve=>setTimeout(resolve,ms))});
+      const requests=new RequestCoordinator({...config,signal,client,respectRetryAfter:true,wait:ms=>new Promise(resolve=>setTimeout(resolve,ms))});
       const sendMessage=vi.fn(async(_chat:number,_text:string)=>({message_id:1}));
       const changesSent=()=>sendMessage.mock.calls.filter(([,text])=>text.includes(' → '));
       const deliveries=new Notifications(repo,{sendMessage,deleteMessage:async()=>{}},logger);
@@ -82,7 +82,9 @@ describe('SQLite та спільний монітор',()=>{
         expect(client).toHaveBeenCalledTimes(4);
         await vi.advanceTimersByTimeAsync(300000);
         fail=false;count=3;
-        await monitor.cycle();
+        const recovered=monitor.cycle();
+        await vi.advanceTimersByTimeAsync(1000);
+        await recovered;
         expect(target(repo.slots(id))).toMatchObject({count:3,comparable:1});
         expect(changesSent()).toHaveLength(1);
       } else {
@@ -96,7 +98,7 @@ describe('SQLite та спільний монітор',()=>{
     } finally {repo.close();vi.useRealTimers();}
   });
 
-  it('зберігає старт GET на кожному третьому тикові при TTL 10 с і ненульовому часі HTTP',async()=>{
+  it('зберігає старт GET кожні 11 с при TTL 10 с, тікові 1 с і ненульовому часі HTTP',async()=>{
     const {repo,logger}=setup(), start=Date.parse('2026-11-02T09:00:00Z');
     vi.useFakeTimers({now:start});
     const cfgWithPeriod={...cfg,interval:60000,periodInterval:10000,delay:1000};
@@ -108,15 +110,16 @@ describe('SQLite та спільний монітор',()=>{
     });
     const monitor=new SharedMonitor(repo,logger,cfgWithPeriod,new AbortController().signal,client,()=>new Date());
     repo.create(addUser(repo,1),'PERIOD','2026-11-04',0,1440,'ACTIVE',false,0);
+    expect(pollTickMs(cfgWithPeriod)).toBe(1000);
     const timer=setInterval(()=>{void monitor.cycle();},pollTickMs(cfgWithPeriod));
     try {
       void monitor.cycle();
-      await vi.advanceTimersByTimeAsync(30100);
-      expect(calls).toEqual([0,15000,30000]);
+      await vi.advanceTimersByTimeAsync(23000);
+      expect(calls).toEqual([0,11000,22000]);
     } finally {clearInterval(timer);repo.close();vi.useRealTimers();}
   });
 
-  it('показує відновлений знімок без GET і повідомляє прогрес probe після перезапуску',async()=>{
+  it('показує відновлений знімок без GET і після циклу відразу переходить у normal без probe',async()=>{
     const {dir,repo,logger,clock,now}=setup(), today='2026-11-04', tomorrow='2026-11-05';
     const signal=new AbortController().signal;
     const u=addUser(repo,1);
@@ -130,19 +133,17 @@ describe('SQLite та спільний монітор',()=>{
       expect(target(repo.slots(id))).toMatchObject({count:2,comparable:1});
       store.save({reason:'rate_limit',until:receivedAt+300000,last429:receivedAt,strikes:1,successes:0});
       store.close();store=openRequestState(dir);repo.invalidateAfterRestart();
-      clock.value=new Date(receivedAt+300000);
+      clock.value=new Date(receivedAt+5000);
       const fresh=vi.fn(async(day:string)=>({...response(0),gun:day}));
       const monitor=new SharedMonitor(repo,logger,cfg,signal,fresh,now,undefined,make(fresh));
       const first=await monitor.getDates([today,tomorrow]);
-      expect(first.get(today)).toMatchObject({restored:true,receivedAt,recovery:{phase:'probe',steps:0}});
+      expect(first.get(today)).toMatchObject({restored:true,receivedAt,recovery:{phase:'normal'}});
       expect(formatAvailability(first,now())).toContain('Останні відомі дані зі збереженого знімка');
       expect(fresh).not.toHaveBeenCalled();
       await monitor.cycle();
       const second=formatAvailability(await monitor.getDates([today,tomorrow]),now());
-      expect(second).toContain('Завершено кроків відновлення: 1 з 4.');
-      expect(second).toContain('Наступна перевірка можлива не раніше');
-      expect(second).toContain('12:07:00');
-      expect(fresh).toHaveBeenCalledTimes(1);
+      expect(second).toContain('Моніторинг у звичайному режимі.');
+      expect(fresh).toHaveBeenCalledTimes(2);
       expect(queued(repo).filter(d=>d.kind==='CHANGE' || d.kind==='URGENT')).toHaveLength(0);
     } finally {store.close();repo.close();}
   });
@@ -215,11 +216,11 @@ describe('SQLite та спільний монітор',()=>{
     const cycle=monitor.cycle(), manual=monitor.getDates(['2026-11-04']);release();await Promise.all([cycle,manual]);
     expect(repo.get(general)?.initialized).toBe(1);expect(client).toHaveBeenCalledTimes(4);repo.close();
   });
-  it('сповільнює повторні перевірки дати після помилки',async()=>{
+  it('повторює перевірку дати після помилки через штатний інтервал',async()=>{
     const {repo,logger,clock,now}=setup(),u=addUser(repo,1);repo.create(u,'PERIOD','2026-11-04',0,1440,'ACTIVE',false,0);
     const client=vi.fn(async()=>{throw new HttpError('HTTP 400',400);}) as unknown as typeof fetchDate;
     const monitor=new SharedMonitor(repo,logger,cfg,new AbortController().signal,client,now);
-    await monitor.cycle();clock.value=new Date(clock.value.valueOf()+29999);await monitor.cycle();expect(client).toHaveBeenCalledTimes(1);
+    await monitor.cycle();clock.value=new Date(clock.value.valueOf()+999);await monitor.cycle();expect(client).toHaveBeenCalledTimes(1);
     clock.value=new Date(clock.value.valueOf()+1);await monitor.cycle();expect(client).toHaveBeenCalledTimes(2);repo.close();
   });
   it('зберігає користувачів, унікальне загальне відстеження і перевіряє власника',()=>{
@@ -276,10 +277,10 @@ describe('SQLite та спільний монітор',()=>{
     expect(changes.map(d=>d.text)).toEqual([expect.stringContaining('0 → 3'),expect.stringContaining('3 → 2'),expect.stringContaining('2 → 0'),expect.stringContaining('0 → 1')]);
     expect(events.filter(d=>d.kind==='URGENT')).toHaveLength(2);repo.close();
   });
-  it('дотримується Retry-After для 429',async()=>{
+  it('дотримується Retry-After для 429 при respectRetryAfter=true',async()=>{
     const {repo,logger,clock,now}=setup(),u=addUser(repo,1);repo.create(u,'PERIOD','2026-11-04',0,1440,'ACTIVE',false,0);
     const client=vi.fn(async()=>{throw new HttpError('HTTP 429',429,600000);}) as unknown as typeof fetchDate;
-    const monitor=new SharedMonitor(repo,logger,cfg,new AbortController().signal,client,now);
+    const monitor=new SharedMonitor(repo,logger,{...cfg,respectRetryAfter:true},new AbortController().signal,client,now);
     await monitor.cycle();await monitor.cycle();expect(client).toHaveBeenCalledTimes(1);
     clock.value=new Date(clock.value.valueOf()+600001);await monitor.cycle();expect(client).toHaveBeenCalledTimes(2);repo.close();
   });
@@ -288,10 +289,10 @@ describe('SQLite та спільний монітор',()=>{
     const id=repo.create(u,'PERIOD','2026-11-04',0,1440,'ACTIVE',true,0);
     let count=2;
     const client=vi.fn(async (date:string)=>{
-      if(date==='2026-11-05') throw new HttpError('HTTP 429',429);
+      if(date==='2026-11-05') throw new HttpError('HTTP 429',429,300000);
       return response(count);
     });
-    const monitor=new SharedMonitor(repo,logger,{...cfg,interval:300000},new AbortController().signal,client,now);
+    const monitor=new SharedMonitor(repo,logger,{...cfg,interval:300000,respectRetryAfter:true},new AbortController().signal,client,now);
     await monitor.cycle();
     clock.value=new Date(clock.value.valueOf()+1000);
     await monitor.getDates(['2026-11-05']);
@@ -384,6 +385,19 @@ describe('Доставка Telegram',()=>{
     const sender={sendMessage:vi.fn().mockRejectedValueOnce(error).mockResolvedValue({message_id:55}),deleteMessage:vi.fn(async()=>true)};
     const n=new Notifications(x.repo,sender,x.logger,()=>ts);await n.flush();x.repo.enqueue(id,'CHANGE','another','b',ts);await n.flush();expect(sender.sendMessage).toHaveBeenCalledTimes(1);
     ts+=20000;await n.flush();expect(sender.sendMessage).toHaveBeenCalledTimes(3);expect(x.repo.lastMessage(id,1,'a')?.message_id).toBe(55);x.repo.close();
+  });
+  it('записує detection_to_telegram_sent_ms та telegram_deliveries_total у MetricsRecorder',async()=>{
+    const x=setup(),u=addUser(x.repo,1),id=x.repo.create(u,'GENERAL',null,null,null,'ACTIVE',false,0);
+    const detectedAt=x.now().valueOf();
+    const {MetricsRecorder}=await import('../src/metrics.js');
+    const metrics=new MetricsRecorder({dir:join(x.dir,'logs'),mode:'mock',session:'s_tg',now:()=>new Date(detectedAt+350)});
+    x.repo.enqueue(id,'CHANGE','slot changed','a',detectedAt);
+    const sender={sendMessage:vi.fn(async()=>({message_id:77})),deleteMessage:vi.fn(async()=>true)};
+    await new Notifications(x.repo,sender,x.logger,()=>detectedAt+350,metrics).flush();
+    const lines=readFileSync(metrics.file,'utf8').trim().split('\n').map(l=>JSON.parse(l));
+    expect(lines.find(l=>l.name==='detection_to_telegram_sent_ms')?.value).toBe(350);
+    expect(lines.find(l=>l.name==='telegram_deliveries_total')).toMatchObject({value:1,tags:{kind:'CHANGE',result:'sent'}});
+    x.repo.close();
   });
 });
 

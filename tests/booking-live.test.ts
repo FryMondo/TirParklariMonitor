@@ -15,11 +15,12 @@ it('validates country, mandatory MRN, catalogue and 24:00',()=>{
   expect(validate(job).phone).toBe('671234567');
   for(const change of [{country:'DE'},{document:'9'},{mrn:''},{category:'11'},{date:'invalid'},{end:'00:00'}])expect(()=>validate({...job,...change})).toThrow();
 });
-it('requires a current normal coordinator result and chooses the earliest suitable slot',()=>{
+it('requires a current coordinator result regardless of recovery phase and chooses the earliest suitable slot',()=>{
   const r:Result={data,state:'fresh',recovery:normal};
   const eligible=data.dilimler.filter(s=>s.acik && !s.kapali && s.kalan>0 && s.baslangic>='15:00');
   expect(candidate(job,r,now)).toEqual(eligible[0]);
-  for(const invalid of [{state:'stale'},{restored:true},{state:'partial'},{recovery:{...normal,phase:'probe'}}] as const)expect(candidate(job,{...r,...invalid},now)).toBeUndefined();
+  expect(candidate(job,{...r,recovery:{...normal,phase:'probe'}},now)).toEqual(eligible[0]);
+  for(const invalid of [{state:'stale'},{restored:true},{state:'partial'}] as const)expect(candidate(job,{...r,...invalid},now)).toBeUndefined();
 });
 it.each(['PREPARING_FORM','AWAITING_CONFIRMATION','HOLD_ACTIVE','VERIFYING_OTP','UNKNOWN'] as const)('persists exclusive attempt across restart at %s',state=>{
   const dir=mkdtempSync(join(tmpdir(),'live-lock-')),path=join(dir,'state.db');let db=new DatabaseSync(path);
@@ -112,63 +113,60 @@ it.each(['BOOKED','EXPIRED','UNKNOWN','429','CHALLENGE'] as const)('single live 
     const db=new DatabaseSync(join(dir,'data','request-state.db'));
     try{
       expect(new Attempt(db).current?.state).toBe(outcome==='429'||outcome==='CHALLENGE'?'UNKNOWN':outcome);
-      if(outcome==='429')expect(db.prepare('SELECT value FROM tir_pause').get()?.value).toContain('rate_limit');
+      const metricsLines=readFileSync(join(dir,'logs','metrics.jsonl'),'utf8').trim().split('\n').map(l=>JSON.parse(l));
+      expect(metricsLines.some(m=>m.name==='booking_attempts_total')).toBe(true);
     }finally{db.close();}
   }finally{print.mockRestore();api.mockRestore();await browser.close();rmSync(dir,{recursive:true,force:true});}
 },20000);
 
-it.each(['recover','ctrl_c','stopped','future','declined'] as const)('explains Live waiting and exit (%s)',async mode=>{
+it.each(['immediate_after_pause','ctrl_c','future','declined'] as const)('explains Live waiting and exit (%s)',async mode=>{
   const dir=mkdtempSync(join(tmpdir(),'live-progress-')), start=Date.parse('2026-11-27T23:16:04Z');
   vi.useFakeTimers({now:start});
   vi.stubEnv('PERIOD_POLL_INTERVAL_SECONDS','10');
   const {openRequestState}=await import('../src/request-state.js');
   const store=openRequestState(join(dir,'data'));
-  if(['recover','stopped','ctrl_c'].includes(mode)){
-    store.save({reason:'rate_limit',until:start+45000,last429:start-300000,strikes:1,successes:mode==='ctrl_c'?0:1,stopped:mode==='stopped'});
+  if(['immediate_after_pause','ctrl_c'].includes(mode)){
+    store.save({reason:'rate_limit',until:start+45000,last429:start-300000,strikes:1,successes:0,stopped:true});
   }
   store.close();
   const day=mode==='future'?'2026-12-04':'2026-12-01';
   const answers=[day,'15:00','24:00','TEST','ні','так','1','TEST','5','2','UA',job.phone,mode==='declined'?'ні':'так'];
   const tty=Object.assign(new EventEmitter(),{question:async()=>answers.shift()??'',close(){} });
-  const api=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(JSON.stringify({...data,gun:day}),{headers:{'content-type':'application/json'}}));
+  const api=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(JSON.stringify({...data,gun:day,dilimler:mode==='ctrl_c'?[]:data.dilimler}),{headers:{'content-type':'application/json'}}));
   const print=vi.spyOn(console,'log').mockImplementation(()=>{});
   const launch=vi.fn(async()=>{throw Error('fixture: ready to launch');});
+  const waits:number[]=[];
   const wait=(ms:number,signal:AbortSignal)=>new Promise<void>((resolve,reject)=>{
+    waits.push(ms);
     const abort=()=>{clearTimeout(timer);reject(signal.reason);};
     const timer=setTimeout(()=>{signal.removeEventListener('abort',abort);resolve();},ms);
     signal.addEventListener('abort',abort,{once:true});
   });
   try{
     const running=main(dir,launch,()=>tty as unknown as Interface,wait).catch(e=>e);
-    const tick=()=>vi.advanceTimersByTimeAsync(0);
-    await tick();
-    if(mode==='recover'){
-      await vi.advanceTimersByTimeAsync(160000);
+    await vi.advanceTimersByTimeAsync(0);
+    if(mode==='immediate_after_pause'){
       expect(await running).toMatchObject({message:'fixture: ready to launch'});
       expect(launch).toHaveBeenCalledTimes(1);
-      expect(api).toHaveBeenCalledTimes(3);
+      expect(api).toHaveBeenCalledTimes(1);
     }else{
       if(mode==='ctrl_c'||mode==='future')tty.emit('SIGINT');
       expect(await running).toBeUndefined();
-      expect(launch).not.toHaveBeenCalled();expect(api).not.toHaveBeenCalled();
+      expect(launch).not.toHaveBeenCalled();
+      if(mode==='future')expect(waits.every(ms=>ms<=10000)).toBe(true);
     }
     const log=readFileSync(join(dir,'logs','monitor.log'),'utf8');
-    if(mode==='recover'){
-      expect(log).toMatch(/RECOVERING .*1\/4/);
-      expect(log).toMatch(/RECOVERING .*3\/4/);
-      expect(log).toMatch(/available=[1-9]\d* matching=[1-9]\d* state=fresh phase=probe reason=recovery_in_progress/);
-      expect(log).toMatch(/phase=normal reason=accepted/);
+    expect(log).toContain('+03:00]');
+    expect(log).not.toContain('metric {');
+    expect(log).not.toContain('tir deferred');
+    if(mode==='immediate_after_pause'){
       expect(log).toContain('PREPARING_FORM');
-      expect(log).not.toContain('tir deferred');
-    }else if(mode==='stopped'){
-      expect(log).toContain('MONITORING_SUSPENDED');
-      expect(log).toContain('WAIT_ENDED reason=monitoring_suspended');
-      const reopened=openRequestState(join(dir,'data'));
-      try{expect(reopened.load()?.stopped).toBe(true);}finally{reopened.close();}
+      const metricsRaw=readFileSync(join(dir,'logs','metrics.jsonl'),'utf8');
+      expect(metricsRaw).toContain('slots_detected_total');
     }else if(mode==='declined'){
       expect(log).toContain('WAIT_ENDED reason=search_declined');
     }else{
-      expect(log).toContain(mode==='ctrl_c'?'WAITING_FOR_COOLDOWN':'WAITING_FOR_DATE');
+      if(mode==='future')expect(log).toContain('WAITING_FOR_DATE');
       expect(log).toContain('WAIT_ENDED reason=ctrl_c');
     }
   }finally{print.mockRestore();api.mockRestore();vi.useRealTimers();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});}

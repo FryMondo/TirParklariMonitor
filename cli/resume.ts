@@ -1,11 +1,14 @@
-import {openRequestState} from '../src/request-state.js';
-import {createInterface} from 'node:readline/promises';
-const store=openRequestState(),rl=createInterface({input:process.stdin,output:process.stdout});
-try{
-  const pause=store.load();
-  if(!pause?.stopped)console.log('Активної ручної зупинки немає.');
-  else if(Date.now()<pause.until)console.log('Обов’язкова пауза до',new Date(pause.until).toISOString());
-  else if(await rl.question('Після уточнення умов сервісу введіть ВІДНОВИТИ: ')==='ВІДНОВИТИ'){
-    store.save({...pause,stopped:false});console.log('Дозволено контрольний probe при наступному запуску.');
+import { openRequestState } from '../src/request-state.js';
+
+const store = openRequestState();
+try {
+  const pause = store.load();
+  if (!pause) {
+    console.log('Активної паузи або зупинки немає.');
+  } else {
+    store.save(undefined);
+    console.log('Збережену паузу моніторингу очищено.');
   }
-}finally{rl.close();store.close();}
+} finally {
+  store.close();
+}

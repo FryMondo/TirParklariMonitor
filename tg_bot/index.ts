@@ -4,7 +4,8 @@ import { resolve } from 'node:path';
 import { parse as parseEnv } from 'dotenv';
 import { Bot } from 'grammy';
 import { Repository } from './database.js';
-import { Logger } from '../src/logger.js';
+import { formatDuration, formatError, Logger } from '../src/logger.js';
+import { MetricsRecorder } from '../src/metrics.js';
 import { SharedMonitor, pollTickMs, trackingLabel } from './monitor.js';
 import { Notifications } from './notifications.js';
 import { makeBot } from './bot.js';
@@ -43,33 +44,41 @@ async function main():Promise<void> {
   try { config=pollConfig(); appConfig=loadConfig(); } catch(e) { throw new ConfigError((e as Error).message); }
   const retention=numeric('LOG_RETENTION_DAYS',30,1,3650),defaultUrgent=bool('DEFAULT_URGENT_NOTIFICATIONS',false);
   const dbPath=process.env.DATABASE_PATH??'./data/monitor.db';if(!dbPath.trim())throw new ConfigError('DATABASE_PATH не може бути порожнім.');
-  const logger = new Logger(retention);
+  const logger = new Logger({ retentionDays: retention, level: appConfig.logLevel });
+  const metrics = new MetricsRecorder({ mode: appConfig.isReal ? 'real' : 'mock' });
   const controller = new AbortController();
   const bot = new Bot(token);
   const requestState = openRequestState();
   let repo: Repository | undefined;
   try {
     const coordinator = new RequestCoordinator({
-      ...config, signal: controller.signal, store: requestState,
-      log: line => logger.write('monitor',line),
+      ...config,
+      signal: controller.signal,
+      store: requestState,
+      respectRetryAfter: appConfig.respectRetryAfter,
+      logger,
+      metrics,
     });
     const repository = repo = new Repository(dbPath);
     repository.invalidateAfterRestart();
-    const notifications = new Notifications(repository,bot.api,logger);
-    const monitor = new SharedMonitor(repository,logger,config,controller.signal,undefined,undefined,async t=>{
-      await bot.api.sendMessage(t.chat_id,`⏱ ${trackingLabel(t)} завершено: вибраний період минув.`);
-    },coordinator,()=>run(()=>notifications.flush()));
+    const notifications = new Notifications(repository, bot.api, logger, Date.now, metrics);
+    const monitor = new SharedMonitor(repository, logger, { ...config, respectRetryAfter: appConfig.respectRetryAfter }, controller.signal, undefined, undefined, async t => {
+      await bot.api.sendMessage(t.chat_id, `⏱ ${trackingLabel(t)} завершено: вибраний період минув.`);
+    }, coordinator, () => run(() => notifications.flush()), metrics);
     const tasks = new Set<Promise<unknown>>();
-    const run = (fn: ()=>Promise<unknown>) => {
+    const run = (fn: () => Promise<unknown>) => {
       if (controller.signal.aborted) return;
-      const task = fn().catch(()=>{
-        if (!controller.signal.aborted) logger.write('monitor','Помилка фонового завдання');
-      }).finally(()=>tasks.delete(task));
+      const task = fn().catch((err) => {
+        if (!controller.signal.aborted) logger.error('tg_bot', `Помилка фонового завдання: ${formatError(err)}.`);
+      }).finally(() => tasks.delete(task));
       tasks.add(task);
     };
-    makeBot(bot,repository,logger,monitor,notifications,defaultUrgent,undefined,run);
+    makeBot(bot, repository, logger, monitor, notifications, defaultUrgent, undefined, run);
     logger.cleanup();
-    logger.write('monitor',`Telegram-бот запускається. interval_ms=${config.interval} period_ms=${config.periodInterval} request_delay_ms=${config.delay} mode=${appConfig.isReal?'real':'mock'} target=${appConfig.targetBaseUrl}`);
+    logger.info(
+      'tg_bot',
+      `Telegram-бот запускається (режим: ${appConfig.isReal ? 'real' : 'mock'}, інтервал: ${formatDuration(config.interval)}, період: ${formatDuration(config.periodInterval)}, затримка: ${config.delay} мс, ціль: ${appConfig.targetBaseUrl}).`,
+    );
 
     let pollBusy = false;
     let sweepBusy = false;
@@ -102,7 +111,7 @@ async function main():Promise<void> {
     const stop = () => {
       controller.abort();
       for (const timer of timers) clearInterval(timer);
-      void bot.stop().catch(()=>logger.write('monitor','Помилка зупинки Telegram polling'));
+      void bot.stop().catch((err) => logger.error('tg_bot', `Помилка зупинки Telegram polling: ${formatError(err)}.`));
     };
     process.once('SIGINT',stop);
     process.once('SIGTERM',stop);
@@ -118,7 +127,7 @@ async function main():Promise<void> {
       await Promise.allSettled([...tasks]);
       process.removeListener('SIGINT',stop);
       process.removeListener('SIGTERM',stop);
-      logger.write('monitor','Telegram-бот зупинено.');
+      logger.info('tg_bot', 'Telegram-бот зупинено.');
     }
   } finally {
     try { repo?.close(); } finally { requestState.close(); }
