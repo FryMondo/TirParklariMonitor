@@ -13,7 +13,7 @@ it('запускає цикл із mock API, показує збільшення
     const loader=pathToFileURL(require.resolve('tsx')).href;
     const mock=pathToFileURL(resolve('tests/fixtures/mock-monitor.mjs')).href;
     const result=await new Promise<{out:string; code:number|null}>((resolveResult,reject)=>{
-      const child=spawn(process.execPath,['--import',loader,'--import',mock,resolve('src/index.ts')],{cwd:dir,env:{...process.env,PARK:'hamzabeyli',FALLBACK_DAYS:'1',POLL_INTERVAL_SECONDS:'1',REQUEST_DELAY_MS:'0',NODE_OPTIONS:''}});
+      const child=spawn(process.execPath,['--import',loader,'--import',mock,resolve('cli/index.ts')],{cwd:dir,env:{...process.env,PARK:'hamzabeyli',FALLBACK_DAYS:'1',POLL_INTERVAL_SECONDS:'1',REQUEST_DELAY_MS:'0',NODE_OPTIONS:''}});
       let out=''; child.stdout.on('data',chunk=>out+=chunk); child.stderr.on('data',chunk=>out+=chunk);
       child.on('error',reject); child.on('close',code=>resolveResult({out,code}));
     });
@@ -30,7 +30,7 @@ it('показує помилку сертифіката відразу і не 
     const require=createRequire(import.meta.url), loader=pathToFileURL(require.resolve('tsx')).href;
     const mock=pathToFileURL(resolve('tests/fixtures/mock-tls-error.mjs')).href;
     const result=await new Promise<{out:string;code:number|null}>((done,reject)=>{
-      const child=spawn(process.execPath,['--use-system-ca','--import',loader,'--import',mock,resolve('src/index.ts'),'--once'],{cwd:dir,env:{...process.env,PARK:'hamzabeyli',FALLBACK_DAYS:'4',NODE_OPTIONS:''}});
+      const child=spawn(process.execPath,['--use-system-ca','--import',loader,'--import',mock,resolve('cli/index.ts'),'--once'],{cwd:dir,env:{...process.env,PARK:'hamzabeyli',FALLBACK_DAYS:'4',NODE_OPTIONS:''}});
       let out=''; child.stdout.on('data',chunk=>out+=chunk); child.stderr.on('data',chunk=>out+=chunk);
       child.on('error',reject); child.on('close',code=>done({out,code}));
     });
@@ -47,7 +47,7 @@ it('інтерактивно перевіряє дату й моніторить
     const require=createRequire(import.meta.url), loader=pathToFileURL(require.resolve('tsx')).href;
     const mock=pathToFileURL(resolve('tests/fixtures/mock-monitor.mjs')).href;
     const result=await new Promise<{out:string;code:number|null}>((resolveResult,reject)=>{
-      const child=spawn(process.execPath,['--import',loader,'--import',mock,resolve('src/index.ts'),'--period'],{cwd:dir,env:{...process.env,PARK:'hamzabeyli',FALLBACK_DAYS:'4',PERIOD_POLL_INTERVAL_SECONDS:'1',REQUEST_DELAY_MS:'0',NODE_OPTIONS:''}});
+      const child=spawn(process.execPath,['--import',loader,'--import',mock,resolve('cli/index.ts'),'--period'],{cwd:dir,env:{...process.env,PARK:'hamzabeyli',FALLBACK_DAYS:'4',PERIOD_POLL_INTERVAL_SECONDS:'1',REQUEST_DELAY_MS:'0',NODE_OPTIONS:''}});
       let out='', step=0;
       child.stdout.on('data',chunk=>{
         out+=chunk;
@@ -67,7 +67,7 @@ it('пояснює проблему з .env, не розкриваючи вмі�
   try {
     const loader=pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
     const run=()=>new Promise<{out:string;code:number|null}>((done,reject)=>{
-      const child=spawn(process.execPath,['--use-system-ca','--import',loader,resolve('src/telegram/index.ts')],{cwd:dir,env:{...process.env,TELEGRAM_BOT_TOKEN:'',TELEGRAM_ENABLED:'true',NODE_OPTIONS:''}});
+      const child=spawn(process.execPath,['--use-system-ca','--import',loader,resolve('tg_bot/index.ts')],{cwd:dir,env:{...process.env,TELEGRAM_BOT_TOKEN:'',TELEGRAM_ENABLED:'true',NODE_OPTIONS:''}});
       let out='';child.stdout.on('data',data=>out+=data);child.stderr.on('data',data=>out+=data);
       child.on('error',reject);child.on('close',code=>done({out,code}));
     });

@@ -1,4 +1,5 @@
 import { parseResponse } from './model.js';
+import { availabilityUrl } from './config.js';
 
 export type ErrorKind = 'rate_limit' | 'unauthorized' | 'forbidden' | 'server' | 'http' | 'tls' | 'timeout' | 'network' | 'html' | 'content_type' | 'json' | 'validation';
 export class HttpError extends Error {
@@ -22,9 +23,10 @@ export function retryAfter(value: string | null, now = Date.now()): number {
 }
 export type AvailabilityData = ReturnType<typeof parseResponse> & { httpStatus?: number };
 export async function fetchDate(date: string, timeoutMs: number, signal: AbortSignal, client: typeof fetch = fetch, validationTime?: (ms:number)=>void): Promise<AvailabilityData> {
+  const url = availabilityUrl(date);
   let response: Response;
   const timeoutSignal = AbortSignal.timeout(timeoutMs);
-  try { response = await client(`https://tirparklari.com.tr/api/v1/randevu/musaitlik/hamzabeyli?gun=${date}`, { redirect:'manual', signal: AbortSignal.any([signal, timeoutSignal]), headers: { accept:'application/json' } }); }
+  try { response = await client(url, { redirect:'manual', signal: AbortSignal.any([signal, timeoutSignal]), headers: { accept:'application/json' } }); }
   catch (e) {
     if (signal.aborted) throw e;
     const cause = e instanceof Error ? e.cause : undefined;

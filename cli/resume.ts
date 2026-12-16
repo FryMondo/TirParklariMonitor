@@ -1,4 +1,4 @@
-import {openRequestState} from './request-state.js';
+import {openRequestState} from '../src/request-state.js';
 import {createInterface} from 'node:readline/promises';
 const store=openRequestState(),rl=createInterface({input:process.stdin,output:process.stdout});
 try{

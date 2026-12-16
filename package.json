@@ -5,15 +5,15 @@
   "main": "index.js",
   "scripts": {
     "test": "vitest run",
-    "start": "node --use-system-ca --import tsx src/index.ts",
-    "once": "node --use-system-ca --import tsx src/index.ts --once",
-    "watch:period": "node --use-system-ca --import tsx src/index.ts --period",
-    "bot": "node --use-system-ca --import tsx src/telegram/index.ts",
-    "booking": "node --use-system-ca --import tsx src/booking/index.ts",
+    "start": "node --use-system-ca --import tsx cli/index.ts",
+    "once": "node --use-system-ca --import tsx cli/index.ts --once",
+    "watch:period": "node --use-system-ca --import tsx cli/index.ts --period",
+    "bot": "node --use-system-ca --import tsx tg_bot/index.ts",
+    "booking": "node --use-system-ca --import tsx cli/booking.ts",
     "build": "tsc --noEmit",
-    "booking:live": "node --use-system-ca --import tsx src/booking/live-cli.ts",
-    "monitoring:resume": "node --import tsx src/resume.ts",
-    "metrics": "node --import tsx src/metrics-report.ts"
+    "booking:live": "node --use-system-ca --import tsx cli/live-cli.ts",
+    "monitoring:resume": "node --import tsx cli/resume.ts",
+    "metrics": "node --import tsx cli/metrics-report.ts"
   },
   "keywords": [],
   "author": "",

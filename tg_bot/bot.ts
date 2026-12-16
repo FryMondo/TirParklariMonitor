@@ -1,8 +1,8 @@
 import { Bot, InlineKeyboard, Keyboard, type Context } from 'grammy';
-import { fallbackDates, istanbulDate } from '../core.js';
-import { clockMinutes, dateLabel, parseDateInput, parsePeriod, type Period } from '../view.js';
+import { fallbackDates, istanbulDate } from '../src/core.js';
+import { clockMinutes, dateLabel, parseDateInput, parsePeriod, type Period } from '../src/view.js';
 import { Repository, type Tracking } from './database.js';
-import { Logger } from './log.js';
+import { Logger } from '../src/logger.js';
 import { chunks, formatAvailability, SharedMonitor, trackingLabel } from './monitor.js';
 import { Notifications } from './notifications.js';
 

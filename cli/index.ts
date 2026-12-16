@@ -1,16 +1,17 @@
 import 'dotenv/config';
-import {localSignal} from './metrics.js';
+import {localSignal} from '../src/metrics.js';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createInterface } from 'node:readline/promises';
 import { stdin, stdout } from 'node:process';
 import { appendFileSync } from 'node:fs';
-import { fallbackDates, istanbulDate, update } from './core.js';
-import { RequestCoordinator } from './request-coordinator.js';
-import { openRequestState } from './request-state.js';
-import { pollConfig } from './poll-config.js';
-import { contradictoryTotals, missingCoverage } from './model.js';
-import { append, loadState, saveState } from './storage.js';
-import { clockMinutes, compare, dateLabel, inScope, markMissing, observations, parseDateInput, parsePeriod, periodExpired, render, type Period, type Snapshot } from './view.js';
+import { fallbackDates, istanbulDate, update } from '../src/core.js';
+import { RequestCoordinator } from '../src/request-coordinator.js';
+import { openRequestState } from '../src/request-state.js';
+import { pollConfig } from '../src/poll-config.js';
+import { loadConfig } from '../src/config.js';
+import { contradictoryTotals, missingCoverage } from '../src/model.js';
+import { append, loadState, saveState } from '../src/storage.js';
+import { clockMinutes, compare, dateLabel, inScope, markMissing, observations, parseDateInput, parsePeriod, periodExpired, render, type Period, type Snapshot } from '../src/view.js';
 
 function number(name:string, fallback:number, min:number, max:number):number {
   const raw=process.env[name], n=raw===undefined?fallback:Number(raw);
@@ -24,7 +25,8 @@ async function wait(ms:number, signal:AbortSignal):Promise<void> {
 function config() {
   const park=process.env.PARK??'hamzabeyli'; if(park!=='hamzabeyli') throw new Error('PARK підтримує лише hamzabeyli');
   const verbose=process.env.VERBOSE??'false'; if(!['true','false','1','0'].includes(verbose)) throw new Error('VERBOSE: true, false, 1 або 0');
-  return {park,verbose:verbose==='true'||verbose==='1',days:number('FALLBACK_DAYS',4,1,366),...pollConfig()};
+  const appConfig=loadConfig();
+  return {park,verbose:verbose==='true'||verbose==='1',days:number('FALLBACK_DAYS',4,1,366),...pollConfig(),appConfig};
 }
 function timestamp(now=new Date()):string {
   const parts=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Istanbul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).formatToParts(now);
@@ -55,7 +57,7 @@ async function selectPeriod(days:number, signal:AbortSignal):Promise<Period> {
 }
 async function main() {
   const once=process.argv.includes('--once');
-  const {periodInterval,...base}=config(), controller=new AbortController();
+  const {periodInterval,appConfig,...base}=config(), controller=new AbortController();
   const c={...base,interval:process.argv.includes('--period')?periodInterval:base.interval};
   const stop=()=>{ console.log('\nМоніторинг зупинено.'); controller.abort(); };
   process.once('SIGINT',stop); process.once('SIGTERM',stop);
@@ -68,7 +70,7 @@ async function main() {
   const requestState=openRequestState();
   console.log('Перевіряємо доступність Hamzabeyli...');
   try {
-    await log(`Монітор запущено. interval_ms=${c.interval} request_delay_ms=${c.delay}`);
+    await log(`Монітор запущено. interval_ms=${c.interval} request_delay_ms=${c.delay} mode=${appConfig.isReal?'real':'mock'} target=${appConfig.targetBaseUrl}`);
     if(process.env.FALLBACK_DATES) await log('FALLBACK_DATES більше не використовується: дати обчислюються від поточної дати Туреччини.');
     const requests=new RequestCoordinator({...c,signal:controller.signal,store:requestState,log:message=>{
       const line=`[${timestamp()}] ${message}`;

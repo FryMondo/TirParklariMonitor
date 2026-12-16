@@ -1,4 +1,8 @@
-export const notice='\nHamzabeyli · Місце не зарезервоване. Доступність може змінитися.\nhttps://tirparklari.com.tr/randevu/al?park=hamzabeyli&lang=uk';
+import { bookingPageUrl } from './config.js';
+
+export function notice(env: NodeJS.ProcessEnv = process.env): string {
+  return '\nHamzabeyli · Місце не зарезервоване. Доступність може змінитися.\n' + bookingPageUrl(env);
+}
 export function metric(name:string,ms:number){return 'metric '+JSON.stringify({name,ms:Number(ms.toFixed(3))});}
 export function localSignal(log:(line:string)=>void){
   if(!['true','1'].includes(process.env.LOCAL_SOUND??''))return;

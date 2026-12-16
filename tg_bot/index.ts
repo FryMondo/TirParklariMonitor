@@ -4,13 +4,14 @@ import { resolve } from 'node:path';
 import { parse as parseEnv } from 'dotenv';
 import { Bot } from 'grammy';
 import { Repository } from './database.js';
-import { Logger } from './log.js';
+import { Logger } from '../src/logger.js';
 import { SharedMonitor, pollTickMs, trackingLabel } from './monitor.js';
 import { Notifications } from './notifications.js';
 import { makeBot } from './bot.js';
-import { pollConfig } from '../poll-config.js';
-import { RequestCoordinator } from '../request-coordinator.js';
-import { openRequestState, RequestStateError } from '../request-state.js';
+import { pollConfig } from '../src/poll-config.js';
+import { loadConfig } from '../src/config.js';
+import { RequestCoordinator } from '../src/request-coordinator.js';
+import { openRequestState, RequestStateError } from '../src/request-state.js';
 
 class ConfigError extends Error {}
 function missingTokenMessage():string {
@@ -38,7 +39,8 @@ async function main():Promise<void> {
   const token=process.env.TELEGRAM_BOT_TOKEN?.trim();if(!token)throw new ConfigError(missingTokenMessage());
   if((process.env.PARK??'hamzabeyli')!=='hamzabeyli')throw new ConfigError('PARK підтримує лише hamzabeyli.');
   let config: ReturnType<typeof pollConfig>;
-  try { config=pollConfig(); } catch(e) { throw new ConfigError((e as Error).message); }
+  let appConfig: ReturnType<typeof loadConfig>;
+  try { config=pollConfig(); appConfig=loadConfig(); } catch(e) { throw new ConfigError((e as Error).message); }
   const retention=numeric('LOG_RETENTION_DAYS',30,1,3650),defaultUrgent=bool('DEFAULT_URGENT_NOTIFICATIONS',false);
   const dbPath=process.env.DATABASE_PATH??'./data/monitor.db';if(!dbPath.trim())throw new ConfigError('DATABASE_PATH не може бути порожнім.');
   const logger = new Logger(retention);
@@ -67,7 +69,7 @@ async function main():Promise<void> {
     };
     makeBot(bot,repository,logger,monitor,notifications,defaultUrgent,undefined,run);
     logger.cleanup();
-    logger.write('monitor',`Telegram-бот запускається. interval_ms=${config.interval} period_ms=${config.periodInterval} request_delay_ms=${config.delay}`);
+    logger.write('monitor',`Telegram-бот запускається. interval_ms=${config.interval} period_ms=${config.periodInterval} request_delay_ms=${config.delay} mode=${appConfig.isReal?'real':'mock'} target=${appConfig.targetBaseUrl}`);
 
     let pollBusy = false;
     let sweepBusy = false;
