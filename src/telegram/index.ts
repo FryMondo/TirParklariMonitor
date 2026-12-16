@@ -5,9 +5,12 @@ import { parse as parseEnv } from 'dotenv';
 import { Bot } from 'grammy';
 import { Repository } from './database.js';
 import { Logger } from './log.js';
-import { SharedMonitor, trackingLabel } from './monitor.js';
+import { SharedMonitor, pollTickMs, trackingLabel } from './monitor.js';
 import { Notifications } from './notifications.js';
 import { makeBot } from './bot.js';
+import { pollConfig } from '../poll-config.js';
+import { RequestCoordinator } from '../request-coordinator.js';
+import { openRequestState, RequestStateError } from '../request-state.js';
 
 class ConfigError extends Error {}
 function missingTokenMessage():string {
@@ -34,37 +37,89 @@ async function main():Promise<void> {
   if(!bool('TELEGRAM_ENABLED',true))throw new ConfigError('Telegram вимкнено (TELEGRAM_ENABLED=false).');
   const token=process.env.TELEGRAM_BOT_TOKEN?.trim();if(!token)throw new ConfigError(missingTokenMessage());
   if((process.env.PARK??'hamzabeyli')!=='hamzabeyli')throw new ConfigError('PARK підтримує лише hamzabeyli.');
-  const interval=numeric('POLL_INTERVAL_SECONDS',60,1,86400)*1000,timeout=numeric('REQUEST_TIMEOUT_SECONDS',10,1,300)*1000,delay=numeric('REQUEST_DELAY_MS',1000,0,60000);
-  const periodInterval=numeric('PERIOD_POLL_INTERVAL_SECONDS',1,1,86400)*1000;
+  let config: ReturnType<typeof pollConfig>;
+  try { config=pollConfig(); } catch(e) { throw new ConfigError((e as Error).message); }
   const retention=numeric('LOG_RETENTION_DAYS',30,1,3650),defaultUrgent=bool('DEFAULT_URGENT_NOTIFICATIONS',false);
   const dbPath=process.env.DATABASE_PATH??'./data/monitor.db';if(!dbPath.trim())throw new ConfigError('DATABASE_PATH не може бути порожнім.');
-  const logger=new Logger(retention),repo=new Repository(dbPath),controller=new AbortController(),bot=new Bot(token);
-  const notifications=new Notifications(repo,bot.api,logger);
-  const monitor=new SharedMonitor(repo,logger,{interval,timeout,delay,cacheMs:Math.min(interval,30000),periodInterval},controller.signal,undefined,undefined,async t=>{
-    await bot.api.sendMessage(t.chat_id,`⏱ ${trackingLabel(t)} завершено: вибраний період минув.`);
-  });
-  const tasks=new Set<Promise<unknown>>();
-  const run=(fn:()=>Promise<unknown>)=>{const task=fn().catch(()=>{if(!controller.signal.aborted)logger.write('monitor','Помилка фонового завдання');}).finally(()=>tasks.delete(task));tasks.add(task);};
-  makeBot(bot,repo,logger,monitor,notifications,defaultUrgent,undefined,run);
-  logger.cleanup();logger.write('monitor','Telegram-бот запускається.');
-  let pollBusy=false,sweepBusy=false,lastGeneralAt=0;
-  const poll=()=>{if(pollBusy)return;pollBusy=true;run(async()=>{try{
-    const generalDue=Date.now()-lastGeneralAt>=interval;
-    await monitor.cycle(generalDue?'all':'period');
-    if(generalDue)lastGeneralAt=Date.now();
-    run(()=>notifications.flush());
-  }finally{pollBusy=false;}});};
-  const sweep=()=>{if(sweepBusy)return;sweepBusy=true;run(async()=>{try{await monitor.sweepExpired();await notifications.flush();}finally{sweepBusy=false;}});};
-  const timers=[setInterval(poll,Math.min(interval,periodInterval)),setInterval(sweep,5000),setInterval(()=>run(async()=>logger.cleanup()),86400000)];
-  const stop=()=>{controller.abort();for(const timer of timers)clearInterval(timer);void bot.stop().catch(()=>logger.write('monitor','Помилка зупинки Telegram polling'));};
-  process.once('SIGINT',stop);process.once('SIGTERM',stop);
-  poll();
-  try {await bot.start({onStart:()=>console.log('Telegram-бот запущено. Для зупинки натисніть Ctrl+C.')});}
-  finally {
-    controller.abort();for(const timer of timers)clearInterval(timer);
-    await Promise.allSettled([...tasks]);
-    logger.write('monitor','Telegram-бот зупинено.');repo.close();
-    process.removeListener('SIGINT',stop);process.removeListener('SIGTERM',stop);
+  const logger = new Logger(retention);
+  const controller = new AbortController();
+  const bot = new Bot(token);
+  const requestState = openRequestState();
+  let repo: Repository | undefined;
+  try {
+    const coordinator = new RequestCoordinator({
+      ...config, signal: controller.signal, store: requestState,
+      log: line => logger.write('monitor',line),
+    });
+    const repository = repo = new Repository(dbPath);
+    repository.invalidateAfterRestart();
+    const notifications = new Notifications(repository,bot.api,logger);
+    const monitor = new SharedMonitor(repository,logger,config,controller.signal,undefined,undefined,async t=>{
+      await bot.api.sendMessage(t.chat_id,`⏱ ${trackingLabel(t)} завершено: вибраний період минув.`);
+    },coordinator,()=>run(()=>notifications.flush()));
+    const tasks = new Set<Promise<unknown>>();
+    const run = (fn: ()=>Promise<unknown>) => {
+      if (controller.signal.aborted) return;
+      const task = fn().catch(()=>{
+        if (!controller.signal.aborted) logger.write('monitor','Помилка фонового завдання');
+      }).finally(()=>tasks.delete(task));
+      tasks.add(task);
+    };
+    makeBot(bot,repository,logger,monitor,notifications,defaultUrgent,undefined,run);
+    logger.cleanup();
+    logger.write('monitor',`Telegram-бот запускається. interval_ms=${config.interval} period_ms=${config.periodInterval} request_delay_ms=${config.delay}`);
+
+    let pollBusy = false;
+    let sweepBusy = false;
+    let started = false;
+    const poll = () => {
+      if (!started || pollBusy || controller.signal.aborted) return;
+      pollBusy = true;
+      run(async()=>{
+        try {
+          await monitor.cycle();
+          run(()=>notifications.flush());
+        } finally { pollBusy = false; }
+      });
+    };
+    const sweep = () => {
+      if (!started || sweepBusy || controller.signal.aborted) return;
+      sweepBusy = true;
+      run(async()=>{
+        try {
+          await monitor.sweepExpired();
+          await notifications.flush();
+        } finally { sweepBusy = false; }
+      });
+    };
+    const timers = [
+      setInterval(poll,pollTickMs(config)),
+      setInterval(sweep,5000),
+      setInterval(()=>run(async()=>logger.cleanup()),86400000),
+    ];
+    const stop = () => {
+      controller.abort();
+      for (const timer of timers) clearInterval(timer);
+      void bot.stop().catch(()=>logger.write('monitor','Помилка зупинки Telegram polling'));
+    };
+    process.once('SIGINT',stop);
+    process.once('SIGTERM',stop);
+    try {
+      await bot.start({onStart:()=>{
+        started = true;
+        console.log('Telegram-бот запущено. Для зупинки натисніть Ctrl+C.');
+        poll();
+      }});
+    } finally {
+      controller.abort();
+      for (const timer of timers) clearInterval(timer);
+      await Promise.allSettled([...tasks]);
+      process.removeListener('SIGINT',stop);
+      process.removeListener('SIGTERM',stop);
+      logger.write('monitor','Telegram-бот зупинено.');
+    }
+  } finally {
+    try { repo?.close(); } finally { requestState.close(); }
   }
 }
-main().catch(e=>{console.error(e instanceof ConfigError?e.message:'Не вдалося запустити Telegram-бота. Перевірте конфігурацію, токен і з’єднання.');process.exitCode=1;});
+main().catch(e=>{console.error(e instanceof ConfigError || e instanceof RequestStateError ? e.message:'Не вдалося запустити Telegram-бота. Перевірте конфігурацію, токен і з’єднання.');process.exitCode=1;});

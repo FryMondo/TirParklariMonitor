@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8"><title>Локальна тестова форма</title></head><body>
+<div id="gunSekmeleri"><button type="button" data-gun="2026-11-04" aria-selected="false">День</button></div>
+<div id="slotIzgara"><button type="button" class="slot" data-dakika="900" data-saat="15:00–15:30" aria-pressed="false">15:00–15:30</button></div>
+<form id="randevuForm">
+<input id="inCekici"><input type="checkbox" id="inDorseYok"><input id="inDorse">
+<input type="radio" id="yukVar" name="yuk"><input type="radio" id="yukYok" name="yuk">
+<select id="inBelgeTuru"><option value="">—</option><option value="1">T1</option></select>
+<input id="inMrn"><select id="inKategori"><option value="5">Çadırlı</option></select>
+<select id="inUyruk"><option value="2">YABANCI</option></select>
+<select id="inCountry"><option value="UA" data-dial="380">UA +380</option></select>
+<input id="inPhone"><input type="radio" id="kanalEposta" name="kanal"><input id="inEposta">
+<div id="turnstile">Тестовий віджет</div><input type="checkbox" id="inUyari">
+<button id="btnGonder" type="submit">Надіслати код</button></form>
+<dialog id="kapiOnay"><button type="button" id="btnKapiEvet">Так, продовжити</button></dialog>
+<script>
+document.querySelector('[data-gun]').addEventListener('click',function(){this.setAttribute('aria-selected','true');document.querySelector('#slotIzgara').setAttribute('data-anahtar','2026-11-04|30|1');});
+document.querySelector('.slot').addEventListener('click',function(){this.setAttribute('aria-pressed','true');});
+document.querySelector('#randevuForm').addEventListener('submit',function(e){e.preventDefault();fetch('/booking',{method:'POST',body:'not a real booking'});document.querySelector('#kapiOnay').showModal();});
+document.querySelector('#btnKapiEvet').addEventListener('click',function(){fetch('/booking',{method:'POST',body:'not a real booking'});});
+</script></body></html>

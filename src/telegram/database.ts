@@ -3,7 +3,7 @@ import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';
 
 export type Tracking = { id:number; user_id:number; chat_id:number; type:'GENERAL'|'PERIOD'; date:string|null; start:number|null; end:number|null; status:'ACTIVE'|'WAITING_FOR_DATE'; urgent:number; initialized:number };
-export type StoredSlot = { date:string; start:string; end:string; count:number; comparable:number };
+export type StoredSlot = { date:string; start:string; end:string; count:number; comparable:number; checked_at?:number };
 export type Delivery = { id:number; tracking_id:number; user_id:number; chat_id:number; kind:'INITIAL'|'CHANGE'|'URGENT'|'OPENED'; text:string; slot_key:string|null; created_at:number; attempts:number; next_at:number };
 
 export class Repository {
@@ -50,9 +50,10 @@ export class Repository {
   }
   remove(id:number,userId:number):boolean {return Number(this.db.prepare('DELETE FROM trackings WHERE id=? AND user_id=?').run(id,userId).changes)>0;}
   setUrgent(id:number,userId:number,flag:boolean):boolean {return Number(this.db.prepare("UPDATE trackings SET urgent=? WHERE id=? AND user_id=? AND type='PERIOD'").run(Number(flag),id,userId).changes)>0;}
-  slots(id:number):StoredSlot[] {return this.db.prepare('SELECT date,start,end,count,comparable FROM slot_states WHERE tracking_id=?').all(id) as StoredSlot[];}
+  slots(id:number):StoredSlot[] {return this.db.prepare('SELECT date,start,end,count,comparable,checked_at FROM slot_states WHERE tracking_id=?').all(id) as StoredSlot[];}
   setSlot(id:number,s:StoredSlot,now:number):void {this.db.prepare('INSERT INTO slot_states VALUES(?,?,?,?,?,?,?) ON CONFLICT(tracking_id,date,start,end) DO UPDATE SET count=excluded.count,comparable=excluded.comparable,checked_at=excluded.checked_at').run(id,s.date,s.start,s.end,s.count,s.comparable,now);}
   invalidate(id:number,date:string):void {this.db.prepare('UPDATE slot_states SET comparable=0 WHERE tracking_id=? AND date=?').run(id,date);}
+  invalidateAfterRestart():void {this.db.exec('UPDATE slot_states SET comparable=0 WHERE comparable<>0');}
   prune(id:number,dates:string[]):void {
     for(const row of this.slots(id)) if(!dates.includes(row.date)) this.db.prepare('DELETE FROM slot_states WHERE tracking_id=? AND date=?').run(id,row.date);
     for(const table of ['notification_messages','deliveries'] as const) {

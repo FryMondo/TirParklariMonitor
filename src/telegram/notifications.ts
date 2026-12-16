@@ -2,6 +2,7 @@ import { GrammyError } from 'grammy';
 import { Repository } from './database.js';
 import { Logger } from './log.js';
 
+import {metric} from '../metrics.js';
 export type Sender={sendMessage:(chat:number,text:string)=>Promise<{message_id:number}>;deleteMessage:(chat:number,id:number)=>Promise<unknown>};
 export class Notifications {
   private running?:Promise<void>;
@@ -20,6 +21,8 @@ export class Notifications {
       let sent:{message_id:number};
       // Deliveries already queued by earlier versions may still contain a visible ID.
       const text=d.text.replace(/(відстеження) #\d+/giu,'$1');
+      const started=performance.now();
+      this.logger.write('monitor',metric('telegram_queue_wait_ms',Math.max(0,this.now()-d.created_at)));
       try { sent=await this.sender.sendMessage(d.chat_id,text); }
       catch(e) {
         // Only explicit 429 is safe to retry: other failures may have happened after Telegram accepted a send.
@@ -32,6 +35,7 @@ export class Notifications {
         this.logger.write('users',`user=${d.user_id} tracking=${d.tracking_id} action=notification_uncertain`);
         continue;
       }
+      finally {this.logger.write('monitor',metric('telegram_send_ms',performance.now()-started));}
       if(!this.repo.get(d.tracking_id,d.user_id)) {
         try {await this.sender.deleteMessage(d.chat_id,sent.message_id);} catch { /* The tracking was removed while sending. */ }
         continue;
