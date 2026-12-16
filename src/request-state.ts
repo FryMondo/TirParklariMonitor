@@ -30,9 +30,11 @@ function readDate(row: SnapshotRow): StoredDate | undefined {
   if (!validDate(row.date)) return undefined;
   const entry: StoredDate = {date: row.date, attemptedAt: time.parse(row.last_attempt_at), completedAt: time.parse(row.completed_at)};
   if (row.failure !== null) {
-    const f = failureSchema.parse(JSON.parse(row.failure));
-    const message = f.status ? `Попередня перевірка завершилася помилкою (${f.kind}, HTTP ${f.status}).` : `Попередня перевірка завершилася помилкою (${f.kind}).`;
-    entry.failure = {retryAt: f.retryAt, count: f.count, error: new HttpError(message,f.status,0,false,false,f.kind)};
+    try {
+      const f = failureSchema.parse(JSON.parse(row.failure));
+      const message = f.status ? `Попередня перевірка завершилася помилкою (${f.kind}, HTTP ${f.status}).` : `Попередня перевірка завершилася помилкою (${f.kind}).`;
+      entry.failure = {retryAt: f.retryAt, count: f.count, error: new HttpError(message,f.status,0,false,false,f.kind)};
+    } catch { /* Corrupted failure payload: ignore so startup is not blocked. */ }
   }
   if (row.snapshot !== null) {
     try {
@@ -94,13 +96,15 @@ export function openRequestState(dir = 'data'): PauseStore & {close(): void} {
       journal: {
         load(today) {
           const guard = state.prepare('SELECT last_start,in_flight FROM tir_request_guard WHERE id=1').get();
+          let recoveredInFlight = false;
           if (guard && guard.in_flight !== 0) {
-            throw new RequestStateError('TirParklari: попередній GET залишився без збереженого результату. Збирач заблоковано до перевірки сховища та межі Retry-After оператором.');
+            state.prepare('UPDATE tir_request_guard SET in_flight=0 WHERE id=1').run();
+            recoveredInFlight = true;
           }
           prune(today);
           try {
             const rows = state.prepare('SELECT date,snapshot,last_attempt_at,completed_at,failure FROM availability_snapshots WHERE park=?').all(park) as SnapshotRow[];
-            return {lastStart: guard ? time.parse(guard.last_start) : undefined, dates: rows.map(readDate).filter(row=>row!==undefined)};
+            return {lastStart: guard ? time.parse(guard.last_start) : undefined, dates: rows.map(readDate).filter(row=>row!==undefined), recoveredInFlight};
           } catch {
             throw new RequestStateError('TirParklari: не вдалося відновити дедлайни запитів. Збирач заблоковано.');
           }

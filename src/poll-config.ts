@@ -1,3 +1,5 @@
+import { isReal } from './config.js';
+
 export function integer(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
   const raw = env[name];
   const value = raw === undefined ? fallback : Number(raw);
@@ -8,11 +10,11 @@ export function integer(env: NodeJS.ProcessEnv, name: string, fallback: number, 
 }
 
 export function pollConfig(env: NodeJS.ProcessEnv = process.env) {
+  const defaultDelay = env.REQUEST_DELAY_MS === undefined ? (isReal(env) ? 1000 : 0) : 1000;
   return {
     interval: integer(env, 'POLL_INTERVAL_SECONDS', 60, 1, 86400) * 1000,
     periodInterval: integer(env, 'PERIOD_POLL_INTERVAL_SECONDS', 10, 1, 86400) * 1000,
     timeout: integer(env, 'REQUEST_TIMEOUT_SECONDS', 10, 1, 300) * 1000,
-    // Accept legacy REQUEST_DELAY_MS=0 while retaining the background transport floor.
-    delay: Math.max(1000, integer(env, 'REQUEST_DELAY_MS', 1000, 0, 60000)),
+    delay: integer(env, 'REQUEST_DELAY_MS', defaultDelay, 0, 60000),
   };
 }

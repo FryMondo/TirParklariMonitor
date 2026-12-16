@@ -6,10 +6,10 @@ import { clockMinutes, dateLabel, inScope, placeWord } from '../src/view.js';
 import { Repository, type Tracking, type StoredSlot } from './database.js';
 import { Logger } from '../src/logger.js';
 
-import { localSignal,metric,notice } from '../src/metrics.js';
-export type MonitorConfig={interval:number;timeout:number;delay:number;periodInterval?:number};
-export function pollTickMs(config:MonitorConfig):number {
-  return Math.min(5000,config.interval,config.periodInterval ?? config.interval);
+import { localSignal, MetricsRecorder, notice } from '../src/metrics.js';
+export type MonitorConfig = { interval: number; timeout: number; delay: number; periodInterval?: number; respectRetryAfter?: boolean };
+export function pollTickMs(config: MonitorConfig): number {
+  return Math.min(1000, config.interval, config.periodInterval ?? config.interval);
 }
 function formatTime(minutes:number):string {return minutes===1440?'24:00':`${String(Math.floor(minutes/60)).padStart(2,'0')}:${String(minutes%60).padStart(2,'0')}`;}
 export function trackingLabel(t:Tracking):string {
@@ -106,10 +106,13 @@ export class SharedMonitor {
     private onExpire: (t: Tracking) => Promise<void> = async () => {},
     coordinator?: RequestCoordinator,
     private onDeliveryReady?: ()=>void,
+    private metrics?: MetricsRecorder,
   ) {
     this.requests = coordinator ?? new RequestCoordinator({
       ...config, signal, client, now: () => now().valueOf(),
-      log: line => logger.write('monitor',line),
+      logger,
+      metrics,
+      respectRetryAfter: config.respectRetryAfter,
     });
     this.requests.onOutcome(outcome=>{
       this.pending.push(outcome);
@@ -166,8 +169,8 @@ export class SharedMonitor {
     for(const t of this.repo.list().filter(t=>expired(t,this.now()))) {
       // Expired records and pending notifications are removed together by foreign keys.
       if(!this.repo.remove(t.id,t.user_id))continue;
-      try {await this.onExpire(t);} catch {this.logger.write('users',`user=${t.user_id} tracking=${t.id} action=expiry_notification_failed`);}
-      this.logger.write('users',`user=${t.user_id} tracking=${t.id} action=tracking_expired`);
+      try {await this.onExpire(t);} catch {this.logger.user(`user=${t.user_id} tracking=${t.id} action=expiry_notification_failed`, 'warn');}
+      this.logger.user(`user=${t.user_id} tracking=${t.id} action=tracking_expired`);
     }
   }
   private async performCycle():Promise<void> {
@@ -192,7 +195,7 @@ export class SharedMonitor {
       }
     }
     this.applyPending(this.repo.list(),intervals);
-    if(due.size) this.logger.write('monitor',`tir cycle dates=${[...due.keys()].join(',')} trackings=${active.length} ${JSON.stringify(this.requests.stats)}`);
+    if(due.size) this.logger.debug('monitor',`Цикл опитування: дати=${[...due.keys()].join(', ')}, відстежень=${active.length}, запитів=${this.requests.stats.requests}, успішно=${this.requests.stats.successes}, помилок=${this.requests.stats.errors}.`);
   }
   private applyPending(active:Tracking[],intervals:Map<string,number>) {
     const started=performance.now();
@@ -225,6 +228,7 @@ export class SharedMonitor {
         }
         const old=new Map(this.repo.slots(t.id).map(s=>[`${s.date}|${s.start}|${s.end}`,s]));
         const urgent:string[]=[];
+        let urgentDetectedAt=nowMs;
         for(const [date,result] of updates) {
           if(!result.data || (result.state!=='fresh' && result.state!=='partial') || incompleteDate(result.data,date,checked,t)) {
             this.repo.invalidate(t.id,date);
@@ -241,11 +245,18 @@ export class SharedMonitor {
             if(initial && comparable && count>0 && results.some(r=>r.date===date && r.receivedAt===result.receivedAt))audible=true;
             if(!initial && comparable && prior?.comparable && (prior.checked_at ?? -Infinity) > gapAt && prior.count!==count) {
               const title=prior.count===0?'🟢 З’явилися вільні місця!':count===0?'🔴 Місця закінчилися.':count>prior.count?'🟢 З’явилися додаткові місця!':'🔄 Кількість місць зменшилася.';
-              const text=`${title}\n${trackingLabel(t)}\n${dateLabel(date)} ${s.baslangic}–${s.bitis}: ${prior.count} → ${count}\nПеревірено: ${checkedTime.format(result.receivedAt ?? nowMs)} (TR)`;
-              this.repo.enqueue(t.id,'CHANGE',text+notice(),key,nowMs);
+              const detectedAt=result.receivedAt ?? nowMs;
+              const text=`${title}\n${trackingLabel(t)}\n${dateLabel(date)} ${s.baslangic}–${s.bitis}: ${prior.count} → ${count}\nПеревірено: ${checkedTime.format(detectedAt)} (TR)`;
+              this.repo.enqueue(t.id,'CHANGE',text+notice(),key,detectedAt);
               audible ||= count>prior.count;queued=true;
-              this.logger.write('monitor',`user=${t.user_id} tracking=${t.id} date=${date} time=${s.baslangic} ${prior.count}->${count}`);
-              if(t.type==='PERIOD' && t.urgent && count>prior.count)urgent.push(`${dateLabel(date)} ${s.baslangic}–${s.bitis}: ${prior.count} → ${count}`);
+              this.logger.info('monitor',`${date} ${s.baslangic}–${s.bitis}: зміна місць (${prior.count} → ${count}).`);
+              if(count>prior.count) {
+                this.metrics?.count('slots_detected_total',1,{date,event:prior.count===0?'new':'increase'});
+              }
+              if(t.type==='PERIOD' && t.urgent && count>prior.count) {
+                urgent.push(`${dateLabel(date)} ${s.baslangic}–${s.bitis}: ${prior.count} → ${count}`);
+                urgentDetectedAt=Math.min(urgentDetectedAt,detectedAt);
+              }
             }
             const checkedAt=result.receivedAt ?? nowMs;
             const row:StoredSlot={date,start:s.baslangic,end:s.bitis,count,comparable:comparable?1:0};
@@ -257,13 +268,13 @@ export class SharedMonitor {
             this.repo.setSlot(t.id,prior,nowMs);
           }
         }
-        if(urgent.length) for(const text of chunks(`🚨 УВАГА! З’ЯВИЛИСЯ ВІЛЬНІ МІСЦЯ!\n${trackingLabel(t)}\n${urgent.join('\n')}\nПеревірено: ${checkedTime.format(nowMs)} (TR)${notice()}`)) this.repo.enqueue(t.id,'URGENT',text,null,nowMs);
-      if(wasWaiting)this.logger.write('users',`user=${t.user_id} tracking=${t.id} action=tracking_activated`);
+        if(urgent.length) for(const text of chunks(`🚨 УВАГА! З’ЯВИЛИСЯ ВІЛЬНІ МІСЦЯ!\n${trackingLabel(t)}\n${urgent.join('\n')}\nПеревірено: ${checkedTime.format(nowMs)} (TR)${notice()}`)) this.repo.enqueue(t.id,'URGENT',text,null,urgentDetectedAt);
+      if(wasWaiting)this.logger.user(`user=${t.user_id} tracking=${t.id} action=tracking_activated`);
     }
     });
     this.pending.splice(0,results.length);
-    this.logger.write('monitor',metric('event_processing_ms',performance.now()-started));
-    if(audible) localSignal(line=>this.logger.write('monitor',line));
+    this.metrics?.timing('event_processing_ms',performance.now()-started);
+    if(audible) localSignal(this.metrics);
     if(queued)this.onDeliveryReady?.();
   }
 }

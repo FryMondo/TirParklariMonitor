@@ -2,14 +2,14 @@ import { Bot, InlineKeyboard, Keyboard, type Context } from 'grammy';
 import { fallbackDates, istanbulDate } from '../src/core.js';
 import { clockMinutes, dateLabel, parseDateInput, parsePeriod, type Period } from '../src/view.js';
 import { Repository, type Tracking } from './database.js';
-import { Logger } from '../src/logger.js';
+import { formatError, Logger } from '../src/logger.js';
 import { chunks, formatAvailability, SharedMonitor, trackingLabel } from './monitor.js';
 import { Notifications } from './notifications.js';
 
 type Draft={step:'DATE'|'PERIOD'|'CONFIRM';date?:string;period?:Period};
 const keyboard=new Keyboard().text('🔍 Перевірити місця').text('🌍 Відстежувати всі дні').row().text('📅 Відстежувати період').text('📋 Мої відстеження').resized();
 function describe(t:Tracking):string {return `${t.type==='GENERAL'?'🌍':'📅'} ${trackingLabel(t)}`;}
-export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMonitor,notifications:Notifications,defaultUrgent:boolean,now:()=>Date=()=>new Date(),schedule:(fn:()=>Promise<void>)=>void=fn=>{void fn().catch(()=>logger.write('monitor','Помилка циклу або доставки'));}):Bot {
+export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMonitor,notifications:Notifications,defaultUrgent:boolean,now:()=>Date=()=>new Date(),schedule:(fn:()=>Promise<void>)=>void=fn=>{void fn().catch((err)=>logger.error('tg_bot',`Помилка циклу або доставки: ${formatError(err)}.`));}):Bot {
   const drafts=new Map<number,Draft>();
   function user(ctx:Context):number {return repo.userId(ctx.from!.id)!;}
   async function sendLong(ctx:Context,text:string) {for(const part of chunks(text))await ctx.reply(part);}
@@ -94,7 +94,7 @@ export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMoni
       } else await ctx.reply('Підтвердіть створення кнопкою або /cancel.');
     } catch(e) {await ctx.reply(e instanceof Error?e.message:'Некоректне введення.');}
   });
-  bot.catch(err=>{logger.write('monitor',`Помилка Telegram update=${err.ctx.update.update_id}`);});
+  bot.catch(err=>{logger.error('tg_bot',`Помилка обробки Telegram update=${err.ctx.update.update_id}: ${formatError(err.error)}.`);});
   return bot;
 }
 

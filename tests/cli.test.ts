@@ -21,6 +21,13 @@ it('запускає цикл із mock API, показує збільшення
     const history=await readFile(join(dir,'data/available_slots.txt'),'utf8');
     expect(history.match(/AVAILABLE_NEW/g)).toHaveLength(1); expect(history.match(/AVAILABLE_INCREASE/g)).toHaveLength(1);
     expect(JSON.parse(await readFile(join(dir,'data/state.json'),'utf8')).slots['hamzabeyli|2026-11-04|17:00|17:30'].count).toBe(4);
+    const monitorLog=await readFile(join(dir,'logs/monitor.log'),'utf8');
+    expect(monitorLog).toContain('+03:00] [INFO]');
+    expect(monitorLog).not.toContain('metric {');
+    const metricsRaw=await readFile(join(dir,'logs/metrics.jsonl'),'utf8');
+    const metricLines=metricsRaw.trim().split('\n').map(l=>JSON.parse(l));
+    expect(metricLines.some(m=>m.name==='availability_request_ms' && m.type==='timing')).toBe(true);
+    expect(metricLines.some(m=>m.name==='http_requests_total' && m.type==='counter')).toBe(true);
   } finally { await rm(dir,{recursive:true,force:true}); }
 },15000);
 
