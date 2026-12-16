@@ -47,7 +47,7 @@ it('інтерактивно перевіряє дату й моніторить
     const require=createRequire(import.meta.url), loader=pathToFileURL(require.resolve('tsx')).href;
     const mock=pathToFileURL(resolve('tests/fixtures/mock-monitor.mjs')).href;
     const result=await new Promise<{out:string;code:number|null}>((resolveResult,reject)=>{
-      const child=spawn(process.execPath,['--import',loader,'--import',mock,resolve('src/index.ts'),'--period'],{cwd:dir,env:{...process.env,PARK:'hamzabeyli',FALLBACK_DAYS:'4',POLL_INTERVAL_SECONDS:'1',REQUEST_DELAY_MS:'0',NODE_OPTIONS:''}});
+      const child=spawn(process.execPath,['--import',loader,'--import',mock,resolve('src/index.ts'),'--period'],{cwd:dir,env:{...process.env,PARK:'hamzabeyli',FALLBACK_DAYS:'4',PERIOD_POLL_INTERVAL_SECONDS:'1',REQUEST_DELAY_MS:'0',NODE_OPTIONS:''}});
       let out='', step=0;
       child.stdout.on('data',chunk=>{
         out+=chunk;

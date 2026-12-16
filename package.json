@@ -9,7 +9,11 @@
     "once": "node --use-system-ca --import tsx src/index.ts --once",
     "watch:period": "node --use-system-ca --import tsx src/index.ts --period",
     "bot": "node --use-system-ca --import tsx src/telegram/index.ts",
-    "build": "tsc --noEmit"
+    "booking": "node --use-system-ca --import tsx src/booking/index.ts",
+    "build": "tsc --noEmit",
+    "booking:live": "node --use-system-ca --import tsx src/booking/live-cli.ts",
+    "monitoring:resume": "node --import tsx src/resume.ts",
+    "metrics": "node --import tsx src/metrics-report.ts"
   },
   "keywords": [],
   "author": "",
@@ -17,6 +21,9 @@
   "dependencies": {
     "dotenv": "^18.0.9",
     "grammy": "^1.46.0",
+    "libphonenumber-js": "^1.13.17",
+    "parse5": "^8.1.1",
+    "playwright": "^1.65.0",
     "zod": "^4.6.7"
   },
   "devDependencies": {
