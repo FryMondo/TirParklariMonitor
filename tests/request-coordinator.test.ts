@@ -18,7 +18,10 @@ const fixture = JSON.parse(readFileSync(new URL('./fixtures/2026-11-04.json', im
 const data = (gun: string) => parseResponse({ ...fixture, gun }, gun);
 const signal = new AbortController().signal;
 const start = Date.parse('2026-11-02T09:00:00Z');
-afterEach(() => vi.useRealTimers());
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllEnvs();
+});
 
 it('встановлює значення конфігурації опитування і дозволяє REQUEST_DELAY_MS=0', () => {
   expect(pollConfig({ IS_REAL: 'true' })).toEqual({ interval: 60000, periodInterval: 10000, timeout: 10000, delay: 1000 });
@@ -399,4 +402,34 @@ it('розрізняє повну відповідь, пропущені інт�
   expect(missingCoverage({ ...full, dilimler: [] })).toBe(true);
   expect(contradictoryTotals({ ...full, gunAlinabilir: 0 })).toBe(true);
   expect(contradictoryTotals(full)).toBe(false);
+});
+
+it('блокує паралельний запуск у real-режимі та дозволяє його у mock-режимі (IS_REAL=false)', () => {
+  const realDir = mkdtempSync(join(tmpdir(), 'tir-lock-real-'));
+  const mockDir = mkdtempSync(join(tmpdir(), 'tir-lock-mock-'));
+  try {
+    vi.stubEnv('IS_REAL', 'true');
+    const realPrimary = openRequestState(realDir);
+    try {
+      expect(() => openRequestState(realDir)).toThrow('вже працює збирач');
+    } finally {
+      realPrimary.close();
+    }
+
+    vi.stubEnv('IS_REAL', 'false');
+    const mockFirst = openRequestState(mockDir);
+    const mockSecond = openRequestState(mockDir);
+    try {
+      mockFirst.journal!.begin(start);
+      mockSecond.journal!.begin(start + 10);
+      mockFirst.journal!.finish({ date, attemptedAt: start, completedAt: start + 20, success: { data: data(date), at: start + 20, partial: false } });
+      mockSecond.journal!.finish({ date: nextDate, attemptedAt: start + 10, completedAt: start + 30, success: { data: data(nextDate), at: start + 30, partial: false } });
+    } finally {
+      mockSecond.close();
+      mockFirst.close();
+    }
+  } finally {
+    rmSync(realDir, { recursive: true, force: true });
+    rmSync(mockDir, { recursive: true, force: true });
+  }
 });

@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { z } from 'zod';
+import { isReal } from './config.js';
 import { validDate } from './core.js';
 import { HttpError } from './http.js';
 import { classify, contradictoryTotals, missingCoverage, parseResponse } from './model.js';
@@ -49,23 +50,32 @@ function readDate(row: SnapshotRow): StoredDate | undefined {
 
 export class RequestStateError extends Error {}
 
+export type OpenRequestStateOptions = {
+  allowConcurrent?: boolean;
+};
+
 // SQLite releases the collector lock when the process exits, including after a crash.
-export function openRequestState(dir = 'data'): PauseStore & {close(): void} {
+export function openRequestState(dir = 'data', options?: OpenRequestStateOptions): PauseStore & {close(): void} {
   mkdirSync(dir,{recursive:true});
-  const lock = new DatabaseSync(join(dir,'collector-lock.db'));
-  try {
-    lock.exec('BEGIN IMMEDIATE');
-  } catch (error) {
-    lock.close();
-    if ((error as {errcode?: number}).errcode === 5) {
-      throw new RequestStateError('У цій папці вже працює збирач TirParklari. Завершіть його перед запуском іншої команди.');
+  const allowConcurrent = options?.allowConcurrent ?? !isReal(process.env);
+  let lock: DatabaseSync | undefined;
+  if (!allowConcurrent) {
+    lock = new DatabaseSync(join(dir,'collector-lock.db'));
+    try {
+      lock.exec('BEGIN IMMEDIATE');
+    } catch (error) {
+      lock.close();
+      if ((error as {errcode?: number}).errcode === 5) {
+        throw new RequestStateError('У цій папці вже працює збирач TirParklari. Завершіть його перед запуском іншої команди.');
+      }
+      throw error;
     }
-    throw error;
   }
   let db: DatabaseSync | undefined;
   try {
     const state = db = new DatabaseSync(join(dir,'request-state.db'));
     state.exec(`PRAGMA synchronous=FULL;
+      PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS tir_pause (id INTEGER PRIMARY KEY CHECK (id=1), value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS rate_events(at INTEGER NOT NULL);
       CREATE TABLE IF NOT EXISTS tir_request_guard (
@@ -110,6 +120,11 @@ export function openRequestState(dir = 'data'): PauseStore & {close(): void} {
           }
         },
         begin(at) {
+          if (allowConcurrent) {
+            state.prepare(`INSERT INTO tir_request_guard VALUES (1,?,1)
+              ON CONFLICT(id) DO UPDATE SET last_start=excluded.last_start,in_flight=1`).run(at);
+            return;
+          }
           const written = state.prepare(`INSERT INTO tir_request_guard VALUES (1,?,1)
             ON CONFLICT(id) DO UPDATE SET last_start=excluded.last_start,in_flight=1 WHERE tir_request_guard.in_flight=0`).run(at);
           if (written.changes !== 1) throw new Error('Previous request is still marked in flight');
@@ -133,11 +148,11 @@ export function openRequestState(dir = 'data'): PauseStore & {close(): void} {
         prune,
       },
       close() {
-        try { state.close(); } finally { lock.close(); }
+        try { state.close(); } finally { lock?.close(); }
       },
     };
   } catch(error) {
-    try { db?.close(); } finally { lock.close(); }
+    try { db?.close(); } finally { lock?.close(); }
     throw error;
   }
 }
