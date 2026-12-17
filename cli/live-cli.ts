@@ -116,6 +116,7 @@ export async function main(
 
   try {
     db = new DatabaseSync(join(dir, 'data', 'request-state.db'));
+    db.exec('PRAGMA busy_timeout=5000;');
     attempt = new Attempt(db);
     const prior = attempt.current;
     if (prior) {
