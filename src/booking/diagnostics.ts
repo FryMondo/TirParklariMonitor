@@ -28,3 +28,11 @@ export function challengeFailure(source:string,text:string){
   if(!/turnstile/i.test(text)||!/error|fail/i.test(text))return;
   return text.match(/(?:error(?:\s+code)?|code)\s*[:=]?\s*(\d{6})\b/i)?.[1]??'unknown';
 }
+export function challengeTextFailure(text: string): string | undefined {
+  if (!/(?:turnstile|cloudflare|captcha_failed|захисн.{0,12}перевірк)/i.test(text)) return;
+  return (
+    text.match(
+      /(?:код[:\s]+|error(?:\s+code)?[:=\s]+|code[:=\s]+)?(\d{6}|captcha_failed|invalid-input-response|timeout-or-duplicate|missing-input-response|action-mismatch|siteverify-[a-z0-9-]+)\b/i,
+    )?.[1] ?? 'unknown'
+  );
+}

@@ -16,7 +16,7 @@ import { fallbackDates, istanbulDate } from '../src/core.js';
 import { validateTiming } from '../src/booking/job.js';
 import { options } from '../src/booking/live-options.js';
 import { Attempt, evaluateCandidate, fillLive, observe, validate, type LiveJob } from '../src/booking/live.js';
-import { dateRange, RangeSchedule, challengeFailure } from '../src/booking/diagnostics.js';
+import { dateRange, RangeSchedule, challengeFailure, challengeTextFailure } from '../src/booking/diagnostics.js';
 import { localSignal, MetricsRecorder, notice } from '../src/metrics.js';
 import { siteUrl, stillSelected, turnstileState } from '../src/booking/browser.js';
 import { formatDuration, Logger, type LogComponent } from '../src/logger.js';
@@ -66,17 +66,22 @@ export async function main(
   let attemptDate = '';
   let attemptMetricRecorded = true;
 
-  const logger = new Logger({ retentionDays: 30, dir: join(dir, 'logs'), level: appConfig.logLevel });
+  const rawRetention = Number(process.env.LOG_RETENTION_DAYS);
+  const retentionDays = Number.isInteger(rawRetention) && rawRetention > 0 ? rawRetention : 30;
+  const logger = new Logger({ retentionDays, dir: join(dir, 'logs'), level: appConfig.logLevel });
   const metrics = new MetricsRecorder({ dir: join(dir, 'logs'), mode: appConfig.isReal ? 'real' : 'mock' });
   const report = (s: string, component: LogComponent = 'live', level: LogLevel = 'info') => {
     console.log(s);
     logger.log(level, component, s);
   };
-  const recordAttemptOutcome = (outcome: string) => {
-    if (attemptMetricRecorded || attemptDetectedPerf === undefined) return;
+  const recordAttemptOutcome = (outcome: string): number | undefined => {
+    if (attemptDetectedPerf === undefined) return undefined;
+    const elapsedMs = performance.now() - attemptDetectedPerf;
+    if (attemptMetricRecorded) return elapsedMs;
     attemptMetricRecorded = true;
-    metrics.timing('booking_attempt_total_ms', performance.now() - attemptDetectedPerf, { outcome, date: attemptDate });
+    metrics.timing('booking_attempt_total_ms', elapsedMs, { outcome, date: attemptDate });
     metrics.count('booking_attempts_total', 1, { outcome });
+    return elapsedMs;
   };
 
   let endReason = 'error';
@@ -259,10 +264,20 @@ export async function main(
       let held = false;
       let challengeFailed = false;
       let clientSuccess = false;
+      let slotLostOnSubmit: string | undefined;
+      let pageLoadedPerf: number | undefined;
       let baslatStartPerf: number | undefined;
       let dogrulaStartPerf: number | undefined;
 
       const stage = () => (held ? 'HOLD_ACTIVE' : submitted ? 'SUBMISSION_PENDING' : ready ? 'AWAITING_CONFIRMATION' : 'PREPARING_FORM');
+      const markTurnstileReady = () => {
+        if (clientSuccess || pageLoadedPerf === undefined) return;
+        clientSuccess = true;
+        const turnstileMs = performance.now() - pageLoadedPerf;
+        metrics.timing('turnstile_ready_ms', turnstileMs, { date: job.date });
+        metrics.count('turnstile_events_total', 1, { stage: held ? 'dogrula' : 'baslat', result: 'ready' });
+        logger.info('turnstile', `Перевірку Turnstile пройдено за ${formatDuration(turnstileMs)}.`);
+      };
       const rejectChallenge = (code: string, resultTag: 'client_error' | 'server_rejected' = 'client_error') => {
         if (!challengeFailed) {
           const failedAt = stage();
@@ -280,20 +295,31 @@ export async function main(
 
       const formUrl = siteUrl();
       const origin = new URL(formUrl).origin;
-      await context.addInitScript(() => {
+      await context.addInitScript((allowRelaxedMock: boolean) => {
         document.addEventListener(
           'click',
           (e) => {
-            if (e.isTrusted && e.target instanceof Element && e.target.closest('#btnKapiEvet') && document.querySelector<HTMLInputElement>('#inKapiOnay')?.checked)
+            if (!e.isTrusted || !(e.target instanceof Element)) return;
+            if (e.target.closest('#btnKapiEvet') && document.querySelector<HTMLInputElement>('#inKapiOnay')?.checked) {
               document.documentElement.dataset.manualParkConfirmed = 'yes';
+            } else if (
+              allowRelaxedMock &&
+              e.target.closest('#btnGonder') &&
+              document.getElementById('randevuApp')?.dataset.validationEnabled === 'false'
+            ) {
+              document.documentElement.dataset.manualParkConfirmed = 'yes';
+            }
           },
           true,
         );
-      });
+      }, !appConfig.isReal);
 
       await context.route('**/*', async (route) => {
         const req = route.request();
         const url = new URL(req.url());
+        if (!appConfig.isReal && url.origin === origin && url.pathname.startsWith('/admin/api/')) {
+          return route.fallback();
+        }
         if (limited || challengeFailed || signal.aborted) return route.abort();
         if (url.origin === origin && req.method() !== 'GET' && req.method() !== 'HEAD') {
           const form = new URL(page.url());
@@ -303,6 +329,9 @@ export async function main(
             if (!ready || submitted || !(await stillSelected(page, job, slot)) || !(await page.evaluate(() => document.documentElement.dataset.manualParkConfirmed === 'yes')))
               return route.abort();
             if (!ready || challengeFailed || submitted || limited || signal.aborted) return route.abort();
+            if (!clientSuccess && Boolean(req.headers()['x-turnstile']?.trim())) {
+              markTurnstileReady();
+            }
             submitted = true;
             submittedAt = Date.now();
             baslatStartPerf = performance.now();
@@ -331,11 +360,30 @@ export async function main(
             baslatStartPerf = undefined;
             metrics.timing('baslat_request_ms', baslatMs, { status: response.status() });
             logger.info('live', `Запит Baslat завершено за ${formatDuration(baslatMs)} (HTTP ${response.status()}).`);
+            if (!response.ok() && response.status() !== 429) {
+              void response
+                .json()
+                .then((json: { hata?: unknown; errorCodes?: unknown } | null) => {
+                  if (json?.hata === 'captcha_failed') {
+                    const code =
+                      Array.isArray(json.errorCodes) && json.errorCodes.length > 0
+                        ? json.errorCodes.map(String).join(',')
+                        : 'captcha_failed';
+                    rejectChallenge(code, 'server_rejected');
+                  } else if (response.status() === 409 && (json?.hata === 'slot_full' || json?.hata === 'slot_expired')) {
+                    slotLostOnSubmit = String(json.hata);
+                  }
+                })
+                .catch(() => {});
+            }
           } else if (handler === 'Dogrula' && dogrulaStartPerf !== undefined) {
             const dogrulaMs = performance.now() - dogrulaStartPerf;
             dogrulaStartPerf = undefined;
             metrics.timing('otp_verify_ms', dogrulaMs, { status: response.status() });
             logger.info('live', `Запит Dogrula завершено за ${formatDuration(dogrulaMs)} (HTTP ${response.status()}).`);
+            if (!response.ok()) {
+              verifyAt = 0;
+            }
           }
         }
         if (host === 'challenges.cloudflare.com' || (respUrl.origin === origin && response.status() >= 400)) {
@@ -363,7 +411,7 @@ export async function main(
       await page.locator('#gunSekmeleri').waitFor();
       const pageNavMs = performance.now() - stageStart;
       metrics.timing('page_navigation_ms', pageNavMs);
-      const pageLoadedPerf = performance.now();
+      pageLoadedPerf = performance.now();
 
       const prepared = await fillLive(page, job, slot, measure);
       if (challengeFailed || limited) {
@@ -395,6 +443,10 @@ export async function main(
         logger.info('browser', `Форму заповнено та перевірено за ${formatDuration(formReadyMs)} (браузер: ${formatDuration(browserStartupMs)}, сторінка: ${formatDuration(pageNavMs)}).`);
       }
 
+      if ((await turnstileState(page)) === 'RESPONSE_PRESENT') {
+        markTurnstileReady();
+      }
+
       attempt.state('AWAITING_CONFIRMATION');
       ready = true;
       report('AWAITING_CONFIRMATION · перевірте форму, правила і митний пункт. Надсилання підтвердіть у браузері.');
@@ -405,17 +457,35 @@ export async function main(
 
       while (!signal.aborted && !page.isClosed() && !limited) {
         if (challengeFailed) break;
+        if (slotLostOnSubmit && !held) {
+          ready = false;
+          submitted = false;
+          recordAttemptOutcome('slot_disappeared');
+          report(`SLOT_DISAPPEARED on_submission reason=${slotLostOnSubmit}`, 'live', 'warn');
+          await browser.close();
+          browser = undefined;
+          if (challengeFailed || limited) throw Error('Результат потребує перевірки');
+          attempt.state('CANCELLED');
+          started = false;
+          if (await yes('Місце стало недоступним під час надсилання. Відновити пошук?')) {
+            report('SEARCH_RESUME user_confirmed');
+            attempt.clear();
+            lastStatus = '';
+            continue search;
+          }
+          endReason = 'slot_disappeared';
+          return;
+        }
         if (!clientSuccess && (await turnstileState(page)) === 'RESPONSE_PRESENT') {
-          clientSuccess = true;
-          const turnstileMs = performance.now() - pageLoadedPerf;
-          metrics.timing('turnstile_ready_ms', turnstileMs, { date: job.date });
-          metrics.count('turnstile_events_total', 1, { stage: held ? 'dogrula' : 'baslat', result: 'ready' });
-          logger.info('turnstile', `Перевірку Turnstile пройдено за ${formatDuration(turnstileMs)}.`);
+          markTurnstileReady();
         }
         const challengeText = page.locator('#formHata');
-        if ((await challengeText.isVisible()) && /(?:turnstile|cloudflare|захисн.{0,12}перевірк)/i.test(await challengeText.innerText())) {
-          rejectChallenge('unknown', 'server_rejected');
-          break;
+        if (await challengeText.isVisible()) {
+          const challengeCode = challengeTextFailure(await challengeText.innerText());
+          if (challengeCode) {
+            rejectChallenge(challengeCode, submitted ? 'server_rejected' : 'client_error');
+            break;
+          }
         }
         const state = await observe(page);
         if (!submitted && (await page.locator('#viewForm').isVisible())) {
@@ -444,13 +514,17 @@ export async function main(
           started = false;
           held = false;
           ready = false;
-          recordAttemptOutcome(state.state.toLowerCase());
-          report(`${state.state} ${job.date} ${label}`);
+          const totalMs = recordAttemptOutcome(state.state.toLowerCase());
+          const durationSuffix = totalMs !== undefined ? ` (усього: ${formatDuration(totalMs)})` : '';
           if (state.state === 'BOOKED') {
             const summary = await page.locator('#onayOzet').innerText();
             const number = summary.match(/номер запису\s*[:№]?\s*([\w-]+)/iu);
+            const bookingSuffix = number ? ` · Номер запису: ${number[1]}` : '';
+            report(`${state.state} ${job.date} ${label}${bookingSuffix}${durationSuffix}`);
             if (number) console.log('Номер запису', number[1]);
             await ask('Перегляньте результат у браузері. Enter для завершення.');
+          } else {
+            report(`${state.state} ${job.date} ${label}${durationSuffix}`);
           }
           endReason = state.state.toLowerCase();
           return;
@@ -460,7 +534,7 @@ export async function main(
           if (!held) {
             held = true;
             attempt.state('HOLD_ACTIVE');
-            report('HOLD_ACTIVE · перевірте WhatsApp на основному телефоні та введіть код у браузері.');
+            report(`HOLD_ACTIVE · слот закріплено на ${state.remaining} — перевірте WhatsApp на основному телефоні та введіть код у браузері.`);
             stdout.write('\x07');
           }
           if (previous !== state.remaining) {
