@@ -270,6 +270,22 @@
           action: 'baslat',
           theme: 'light',
           size: 'flexible',
+          callback: () => {
+            if (formHata && !formHata.hidden && /turnstile|захисн/i.test(formHata.textContent || '')) {
+              showAlert(formHata, '');
+            }
+          },
+          'error-callback': (errorCode) => {
+            const code = errorCode ? String(errorCode) : 'unknown';
+            showAlert(formHata, `Помилка захисної перевірки Turnstile (код: ${code}).`);
+          },
+          'expired-callback': () => {
+            if (turnstileNote) {
+              turnstileNote.textContent = 'Термін дії перевірки Turnstile минув — виконується оновлення.';
+              turnstileNote.hidden = false;
+            }
+            resetTurnstile();
+          },
         });
       }
     } catch {
@@ -944,6 +960,7 @@
       if (!res.ok) return;
       const rt = await res.json();
       durum.validationEnabled = Boolean(rt.validationEnabled);
+      app.dataset.validationEnabled = String(durum.validationEnabled);
       durum.otpMode = rt.otpMode || 'fixed';
       durum.fixedOtp = rt.fixedOtp || '123456';
       durum.dataSource = rt.dataSource || 'mock';
