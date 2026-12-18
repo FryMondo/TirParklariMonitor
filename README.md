@@ -1,196 +1,196 @@
 # TirParklariMonitor
 
-Система моніторингу доступних слотів в'їзду на TIR-паркінг **Hamzabeyli** (`tirparklari.com.tr`) із Telegram-ботом, консольною утилітою, Live-режимом автоматизованої підготовки бронювання у Playwright та локальним Mock-стендом із адмін-панеллю, Proxy і Cloudflare Turnstile.
+An availability monitoring and automated booking-preparation system for the **Hamzabeyli** TIR parking (`tirparklari.com.tr`). It includes a multi-user Telegram bot, console CLI tools, a Playwright-based live booking assistant, and a local Mock site with an `/admin` panel, real-data Proxy, fault injection, and Cloudflare Turnstile support.
 
-## Документація модулів
+## Module Documentation
 
-| Модуль | Документація | Призначення |
+| Module | Documentation | Purpose |
 |---|---|---|
-| **Telegram-бот** | [`tg_bot/README.md`](./tg_bot/README.md) | Налаштування токена, сценарії відстежень, черга сповіщень, SQLite та місця під скріншоти |
-| **CLI-утиліти** | [`cli/README.md`](./cli/README.md) | Усі термінальні команди (`once`, `start`, `watch:period`, `booking:live`, `booking`, `metrics`, `monitoring:resume`) з прикладами виводу й логів |
-| **Mock-сайт** | [`mock_site/README.md`](./mock_site/README.md) | Локальна копія Hamzabeyli, 6 вкладок `/admin`, Proxy реальних даних, спалах слота, симулятор збоїв, 5 режимів Turnstile та місця під скріншоти |
+| **Telegram Bot** | [`tg_bot/README.md`](./tg_bot/README.md) | Bot token setup, tracking workflows, notification queue, SQLite schema, and UI screenshots |
+| **CLI Utilities** | [`cli/README.md`](./cli/README.md) | All terminal commands (`once`, `start`, `watch:period`, `booking:live`, `booking`, `metrics`, `monitoring:resume`) with output and log examples |
+| **Mock Site** | [`mock_site/README.md`](./mock_site/README.md) | Local Hamzabeyli clone, 6 `/admin` tabs, real-data Proxy, slot flash, fault injection, 5 Turnstile modes, and UI screenshots |
 
 ---
 
-## Архітектура проєкту
+## Project Architecture
 
 ```text
 TirParklariMonitor/
-├── src/                      # Спільне ядро моніторингу, конфігурації, логів і метрик
-│   ├── config.ts             # Єдина конфігурація (.env, IS_REAL, getTargetBaseUrl())
-│   ├── core.ts               # Дати у Europe/Istanbul, 4-денне вікно, порівняння станів
-│   ├── http.ts               # HTTP-клієнт API доступності, класифікація помилок, ECONNREFUSED-підказка
-│   ├── logger.ts             # Єдиний логер із ротацією за датою (+03:00), редагуванням секретів і err.cause
-│   ├── metrics.ts            # Запис таймерів і лічильників у logs/metrics.jsonl (NDJSON)
-│   ├── model.ts              # Zod-схема відповіді API та класифікація слотів (AVAILABLE / OCCUPIED / UNKNOWN)
-│   ├── poll-config.ts        # Параметри інтервалів, таймаутів і затримок запитів
-│   ├── request-coordinator.ts# Єдина черга запитів, кеш, дедуплікація та фіксований повтор
-│   ├── request-state.ts      # SQLite-стан запитів (request-state.db) та блокування збирача (collector-lock.db)
-│   ├── storage.ts            # Збереження data/state.json та журналу data/available_slots.txt
-│   ├── view.ts               # Форматування знімків, періодів та консольного виводу
-│   └── booking/              # Допоміжні модулі Playwright для booking:live та booking
-├── tg_bot/                   # Telegram-бот (grammY + SQLite)
-├── cli/                      # Точки входу термінальних команд
-├── mock_site/                # Локальний Mock-сервер Hamzabeyli + адмін-панель /admin
-│   └── public/               # Статичні HTML/CSS/JS інтерфейси (/randevu/al та /admin)
-├── tests/                    # Автотести Vitest (юніт, інтеграційні та Live Mock E2E)
-├── .github/workflows/ci.yml  # GitHub Actions CI (typecheck, тести, Docker Compose config, docker build)
-├── Dockerfile                # Образ Node 22 LTS slim для mock-site, tg-bot та cli
-├── docker-compose.yml        # Оркестрація mock-site, tg-bot і профільного cli
-├── booking-live.cmd          # Швидкий запуск booking:live на Windows із UTF-8 (chcp 65001)
-├── .env.example              # Шаблон єдиної конфігурації
-├── data/                     # Runtime-бази SQLite, state.json, історія слотів (у .gitignore)
-└── logs/                     # monitor.log, users.log, metrics.jsonl (у .gitignore)
+├── src/                      # Shared monitoring core, configuration, logging, and metrics
+│   ├── config.ts             # Unified configuration (.env, IS_REAL, getTargetBaseUrl())
+│   ├── core.ts               # Europe/Istanbul dates, 4-day window, state comparison
+│   ├── http.ts               # Availability API HTTP client, error classification, ECONNREFUSED hint
+│   ├── logger.ts             # Unified logger with daily rotation (+03:00), secret redaction, and err.cause
+│   ├── metrics.ts            # Timing and counter writer to logs/metrics.jsonl (NDJSON)
+│   ├── model.ts              # Zod response schema and slot classification (AVAILABLE / OCCUPIED / UNKNOWN)
+│   ├── poll-config.ts        # Polling intervals, timeouts, and request delay settings
+│   ├── request-coordinator.ts# Shared request queue, cache, deduplication, and fixed-interval retry
+│   ├── request-state.ts      # SQLite request state (request-state.db) and collector lock (collector-lock.db)
+│   ├── storage.ts            # Persistence for data/state.json and data/available_slots.txt
+│   ├── view.ts               # Snapshot, period, and console output formatting
+│   └── booking/              # Playwright helpers for booking:live and booking
+├── tg_bot/                   # Telegram bot (grammY + SQLite)
+├── cli/                      # Terminal command entry points
+├── mock_site/                # Local Hamzabeyli Mock server + /admin panel
+│   └── public/               # Static HTML/CSS/JS interfaces (/randevu/al and /admin)
+├── tests/                    # Vitest test suite (unit, integration, and Live Mock E2E)
+├── .github/workflows/ci.yml  # GitHub Actions CI (typecheck, tests, Docker Compose config, docker build)
+├── Dockerfile                # Node 22 LTS slim image for mock-site, tg-bot, and cli
+├── docker-compose.yml        # Orchestration for mock-site, tg-bot, and profile-based cli
+├── booking-live.cmd          # Quick Windows launcher for booking:live with UTF-8 (chcp 65001)
+├── .env.example              # Unified environment configuration template
+├── data/                     # Runtime SQLite DBs, state.json, slot history (in .gitignore)
+└── logs/                     # monitor.log, users.log, metrics.jsonl (in .gitignore)
 ```
 
-> **Мова інтерфейсів і логів:** інтерфейс Telegram-бота та веб-інтерфейс Mock-сайту й `/admin` виконані українською мовою. Усі термінальні команди, консольний вивід і файлові логи (`logs/monitor.log`, `logs/users.log`) працюють англійською мовою з ASCII-одиницями (`ms`, `s`, `m`) для коректної роботи в Windows PowerShell і CMD без проблем із кодуванням.
+> **UI vs. Log Languages:** The Telegram bot UI and the Mock site / `/admin` web UI are in Ukrainian (matching the target booking flow). All CLI commands, terminal I/O, and log files (`logs/monitor.log`, `logs/users.log`) are in English with ASCII units (`ms`, `s`, `m`) to ensure clean output in Windows PowerShell and CMD without encoding issues.
 
 ---
 
-## Швидкий старт (локально)
+## Quick Start (Local)
 
-### Вимоги
+### Requirements
 
-- **Node.js:** `^22.15.0 || ^24.0.0 || >=26.0.0` (рекомендовано Node.js 22 LTS) та `npm`.
-- **Playwright Chromium** (потрібен лише для `booking:live` і `booking`): `npx playwright install chromium`.
+- **Node.js:** `^22.15.0 || ^24.0.0 || >=26.0.0` (Node.js 22 LTS recommended) and `npm`.
+- **Playwright Chromium** (required only for `booking:live` and `booking`): `npx playwright install chromium`.
 
-### Встановлення
+### Installation
 
-У **CMD**:
+In **CMD**:
 
 ```cmd
 npm ci
 copy .env.example .env
 ```
 
-У **PowerShell**:
+In **PowerShell**:
 
 ```powershell
 npm ci
 Copy-Item .env.example .env
 ```
 
-Відредагуйте `.env` у UTF-8 (зокрема задайте `IS_REAL=false` для роботи з локальним Mock-сайтом або `IS_REAL=true` для реального `tirparklari.com.tr`, а також `TELEGRAM_BOT_TOKEN` для бота).
+Edit `.env` in UTF-8 (for example, set `IS_REAL=false` to work against the local Mock site or `IS_REAL=true` for the live `tirparklari.com.tr` site, and set `TELEGRAM_BOT_TOKEN` for the bot).
 
-### Доступні команди (`package.json`)
+### Available Scripts (`package.json`)
 
-| Команда | Призначення | Детальніше |
+| Command | Purpose | Details |
 |---|---|---|
-| `npm run once` | Одноразова перевірка всіх днів 4-денного вікна | [`cli/README.md`](./cli/README.md#npm-run-once) |
-| `npm start` | Безперервний консольний моніторинг усіх днів | [`cli/README.md`](./cli/README.md#npm-start) |
-| `npm run watch:period` | Інтерактивний моніторинг обраної дати й періоду | [`cli/README.md`](./cli/README.md#npm-run-watchperiod) |
-| `npm run bot` | Запуск Telegram-бота та спільного фонового монітора | [`tg_bot/README.md`](./tg_bot/README.md) |
-| `npm run mock:site` | Запуск локального Mock-сайту Hamzabeyli та `/admin` | [`mock_site/README.md`](./mock_site/README.md) |
-| `npm run booking:live` | Live-режим пошуку слота й супроводу бронювання у Chromium (також `booking-live.cmd`) | [`cli/README.md`](./cli/README.md#npm-run-bookinglive--booking-livecmd) |
-| `npm run booking` | Застарілий безпечний режим підготовки форми без надсилання POST/OTP | [`cli/README.md`](./cli/README.md#npm-run-booking) |
-| `npm run metrics` | Звіт по таймерах і лічильниках із `logs/metrics.jsonl` | [`cli/README.md`](./cli/README.md#npm-run-metrics) |
-| `npm run monitoring:resume` | Очищення збереженої паузи моніторингу в `data/request-state.db` | [`cli/README.md`](./cli/README.md#npm-run-monitoringresume) |
-| `npm run build` | Перевірка типів TypeScript (`tsc --noEmit`) | — |
-| `npm test` | Запуск усіх тестів Vitest | — |
+| `npm run once` | Single check of all dates in the 4-day window | [`cli/README.md`](./cli/README.md#npm-run-once) |
+| `npm start` | Continuous console monitoring of all dates | [`cli/README.md`](./cli/README.md#npm-start) |
+| `npm run watch:period` | Interactive monitoring for a selected date and time range | [`cli/README.md`](./cli/README.md#npm-run-watchperiod) |
+| `npm run bot` | Start the Telegram bot and shared background monitor | [`tg_bot/README.md`](./tg_bot/README.md) |
+| `npm run mock:site` | Start the local Hamzabeyli Mock site and `/admin` | [`mock_site/README.md`](./mock_site/README.md) |
+| `npm run booking:live` | Live slot search and booking assistant in Chromium (also `booking-live.cmd`) | [`cli/README.md`](./cli/README.md#npm-run-bookinglive--booking-livecmd) |
+| `npm run booking` | Legacy safe form-preparation mode (blocks POST/OTP) | [`cli/README.md`](./cli/README.md#npm-run-booking) |
+| `npm run metrics` | Aggregate timing and counter report from `logs/metrics.jsonl` | [`cli/README.md`](./cli/README.md#npm-run-metrics) |
+| `npm run monitoring:resume` | Clear a saved monitoring pause in `data/request-state.db` | [`cli/README.md`](./cli/README.md#npm-run-monitoringresume) |
+| `npm run build` | TypeScript typecheck (`tsc --noEmit`) | — |
+| `npm test` | Run all Vitest tests | — |
 
 ---
 
-## Запуск у Docker (`docker-compose.yml`)
+## Running with Docker (`docker-compose.yml`)
 
-У `docker-compose.yml` налаштовані три сервіси:
+`docker-compose.yml` defines three services:
 
-| Сервіс | Режим роботи | Особливості |
+| Service | Run Mode | Notes |
 |---|---|---|
-| **`mock-site`** | Постійний (`docker compose up -d`) | Прокидає порт `${MOCK_PORT:-8787}:${MOCK_PORT:-8787}` на хост, слухає `MOCK_HOST=0.0.0.0`, має healthcheck на `GET /api/v1/mock/runtime`. |
-| **`tg-bot`** | Постійний (`docker compose up -d`) | Стартує після готовності `mock-site` (`condition: service_healthy`). Усередині Docker-мережі отримує `MOCK_BASE_URL=http://mock-site:${MOCK_PORT:-8787}`. При `IS_REAL=true` звертається напряму до `REAL_BASE_URL`. |
-| **`cli`** | Разовий (`profiles: ["cli"]`) | Запускається лише за вимогою через `docker compose run --rm cli ...` для не-GUI команд (`once`, `start`, `watch:period`, `metrics`). |
+| **`mock-site`** | Persistent (`docker compose up -d`) | Exposes `${MOCK_PORT:-8787}:${MOCK_PORT:-8787}` to host, binds `MOCK_HOST=0.0.0.0`, includes healthcheck on `GET /api/v1/mock/runtime`. |
+| **`tg-bot`** | Persistent (`docker compose up -d`) | Waits for `mock-site` (`condition: service_healthy`). Inside the Docker network, `MOCK_BASE_URL` is overridden to `http://mock-site:${MOCK_PORT:-8787}`. When `IS_REAL=true`, it connects directly to `REAL_BASE_URL`. |
+| **`cli`** | On-demand (`profiles: ["cli"]`) | Invoked via `docker compose run --rm cli ...` for non-GUI commands (`once`, `start`, `watch:period`, `metrics`). |
 
-Усі три сервіси монтують спільні томи `./data:/app/data` та `./logs:/app/logs` і читають `.env` (необов'язковий).
+All three services mount shared volumes `./data:/app/data` and `./logs:/app/logs` and load `.env` (optional).
 
-> **Примітка про `collector-lock.db`:** коли `IS_REAL=true`, одночасний запуск двох збирачів у тій самій папці `data/` блокується через `data/collector-lock.db`. При `IS_REAL=false` (робота з локальним Mock-сайтом) паралельні процеси дозволені, щоб `tg-bot` і разові CLI-команди не конфліктували. Команда `npm run metrics` лише читає `logs/metrics.jsonl` і не використовує `collector-lock.db`.
+> **Note on `collector-lock.db`:** When `IS_REAL=true`, running two collectors concurrently in the same `data/` directory is blocked by `data/collector-lock.db`. When `IS_REAL=false` (local Mock site), concurrent access is allowed so `tg-bot` and one-off CLI commands do not conflict. `npm run metrics` only reads `logs/metrics.jsonl` and never acquires `collector-lock.db`.
 
-> **Чому `booking:live` запускається локально на Windows:** команда відкриває видиме вікно Chromium (`headless: false`) для перевірки форми, проходження Turnstile, введення OTP та системного звукового сигналу (`\x07`). У `Dockerfile` задано `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`, щоб не обтяжувати серверний образ. Локальний `npm run booking:live` (або `booking-live.cmd`) на Windows напряму звертається до `http://localhost:8787`, який обслуговує контейнер `mock-site`.
+> **Why `booking:live` runs locally on Windows:** It opens a visible Chromium window (`headless: false`) for form verification, Turnstile interaction, OTP entry, and the local terminal bell (`\x07`). `Dockerfile` sets `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` to keep the container image lean. Local `npm run booking:live` (or `booking-live.cmd`) on Windows connects directly to `http://localhost:8787` served by the `mock-site` container.
 
-Основні команди Docker Compose:
+Common Docker Compose commands:
 
 ```sh
-# Запустити mock-site і tg-bot у фоні
+# Start mock-site and tg-bot in the background
 docker compose up -d
 
-# Переглянути логи бота або mock-сайту
+# Follow logs for the bot or mock site
 docker compose logs -f tg-bot
 docker compose logs -f mock-site
 
-# Виконати разову перевірку або переглянути звіт метрик через профіль cli
+# Run one-off CLI commands or view metrics via the cli profile
 docker compose run --rm cli npm run once
 docker compose run --rm cli npm run metrics -- --last
 
-# Зупинити контейнери
+# Stop containers
 docker compose down
 ```
 
 ---
 
-## Конфігурація (`.env` та `IS_REAL`)
+## Configuration (`.env` and `IS_REAL`)
 
-Усі модулі (`src/`, `tg_bot/`, `cli/`, `mock_site/`) читають налаштування через єдиний `src/config.ts` із кореневого `.env`.
+All modules (`src/`, `tg_bot/`, `cli/`, `mock_site/`) load settings through `src/config.ts` from the root `.env` file.
 
-Ключовий перемикач — **`IS_REAL`**:
-- **`IS_REAL=true`** — цільовою адресою (`getTargetBaseUrl()`) є `REAL_BASE_URL` (типово `https://tirparklari.com.tr`).
-- **`IS_REAL=false`** — цільовою адресою є `MOCK_BASE_URL` (типово `http://localhost:8787`; якщо `MOCK_BASE_URL` не задано, формується `http://${MOCK_HOST}:${MOCK_PORT}`).
+The primary switch is **`IS_REAL`**:
+- **`IS_REAL=true`** — `getTargetBaseUrl()` resolves to `REAL_BASE_URL` (default `https://tirparklari.com.tr`).
+- **`IS_REAL=false`** — `getTargetBaseUrl()` resolves to `MOCK_BASE_URL` (default `http://localhost:8787`; if `MOCK_BASE_URL` is omitted, it is built from `http://${MOCK_HOST}:${MOCK_PORT}`).
 
-| Змінна | Типове значення | Допустимі межі / примітка | Призначення |
+| Variable | Default | Range / Notes | Description |
 |---|---|---|---|
-| `IS_REAL` | `true` | `true` / `false` (`1` / `0`) | Перемикач між реальним сайтом і локальним `mock_site` |
-| `REAL_BASE_URL` | `https://tirparklari.com.tr` | URL (`http` або `https`) | Базова адреса реального сайту TirParklari |
-| `MOCK_BASE_URL` | `http://localhost:8787` | URL (`http` або `https`) | Базова адреса Mock-сайту при `IS_REAL=false` |
-| `MOCK_HOST` | `localhost` | непорожній рядок | Хост, на якому слухає `mock_site/server.ts` (у Docker перевизначається на `0.0.0.0`) |
-| `MOCK_PORT` | `8787` | `1..65535` | Порт Mock-сайту |
-| `PARK` | `hamzabeyli` | `hamzabeyli` | Підтримуваний TIR-паркінг |
-| `POLL_INTERVAL_SECONDS` | `60` | `1..86400` | Інтервал опитування дат у загальному моніторингу |
-| `PERIOD_POLL_INTERVAL_SECONDS` | `10` | `1..86400` | Інтервал опитування для відстежень періодів (`watch:period` і Telegram) |
-| `REQUEST_TIMEOUT_SECONDS` | `10` | `1..300` | Таймаут HTTP-запитів (включно з Proxy у `mock_site`) |
-| `REQUEST_DELAY_MS` | `1000` (real) / `0` (mock) | `0..60000` | Мінімальна пауза між послідовними HTTP GET у `RequestCoordinator` |
-| `FALLBACK_DAYS` | `4` | `1..366` | Кількість днів у вікні від поточної дати в `Europe/Istanbul` |
-| `RESPECT_RETRY_AFTER` | `false` | `true` / `false` (`1` / `0`) | Враховувати серверний заголовок `Retry-After` при HTTP 429 |
-| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` | Рівень деталізації файлових логів |
-| `LOG_RETENTION_DAYS` | `30` | `1..3650` | Кількість днів зберігання ротованих логів і метрик |
-| `VERBOSE` | `false` | `true` / `false` (`1` / `0`) | У `cli` дублює логи у консоль; у `src/` додаткова діагностика |
-| `LOCAL_SOUND` | `false` | `true` / `false` (`1` / `0`) | Подає термінальний сигнал (`\x07`) при появі/збільшенні вільних місць |
-| `TELEGRAM_ENABLED` | `true` | `true` / `false` (`1` / `0`) | Дозвіл запуску `npm run bot` |
-| `TELEGRAM_BOT_TOKEN` | *(порожньо)* | токен від `@BotFather` | Потрібен лише для `npm run bot` (автоматично маскується в логах) |
-| `DATABASE_PATH` | `./data/monitor.db` | непорожній шлях | Шлях до SQLite-бази Telegram-бота |
-| `DEFAULT_URGENT_NOTIFICATIONS` | `false` | `true` / `false` (`1` / `0`) | Початковий стан гучних сповіщень для нових періодів у боті |
-| `TURNSTILE_SITE_KEY` | *(порожньо)* | Site Key Cloudflare | Власний Site Key для режиму `custom` у `mock_site` |
-| `TURNSTILE_SECRET_KEY` | *(порожньо)* | Secret Key Cloudflare | Власний Secret Key для `custom` у `mock_site` (автоматично маскується в логах) |
-| `MOCK_DEFAULT_HOLD_SECONDS` | `360` | `1..86400` | Тривалість утримання слота (OTP-таймер) у `mock_site` |
-| `MOCK_DEFAULT_OTP` | `123456` | `4..8` цифр | Фіксований OTP-код у `mock_site` |
+| `IS_REAL` | `true` | `true` / `false` (`1` / `0`) | Switches between the live site and the local `mock_site` |
+| `REAL_BASE_URL` | `https://tirparklari.com.tr` | URL (`http` or `https`) | Base URL of the live TirParklari site |
+| `MOCK_BASE_URL` | `http://localhost:8787` | URL (`http` or `https`) | Base URL of the Mock site when `IS_REAL=false` |
+| `MOCK_HOST` | `localhost` | non-empty string | Host bound by `mock_site/server.ts` (overridden to `0.0.0.0` in Docker) |
+| `MOCK_PORT` | `8787` | `1..65535` | Port of the Mock site |
+| `PARK` | `hamzabeyli` | `hamzabeyli` | Supported TIR parking location |
+| `POLL_INTERVAL_SECONDS` | `60` | `1..86400` | Polling interval for general monitoring |
+| `PERIOD_POLL_INTERVAL_SECONDS` | `10` | `1..86400` | Polling interval for period trackings (`watch:period` and Telegram) |
+| `REQUEST_TIMEOUT_SECONDS` | `10` | `1..300` | HTTP request timeout (also used by `mock_site` Proxy) |
+| `REQUEST_DELAY_MS` | `1000` (real) / `0` (mock) | `0..60000` | Minimum spacing between sequential HTTP GET requests in `RequestCoordinator` |
+| `FALLBACK_DAYS` | `4` | `1..366` | Number of days in the window starting from the current date in `Europe/Istanbul` |
+| `RESPECT_RETRY_AFTER` | `false` | `true` / `false` (`1` / `0`) | Honor server `Retry-After` header on HTTP 429 |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` | Minimum severity written to log files |
+| `LOG_RETENTION_DAYS` | `30` | `1..3650` | Retention period in days for rotated logs and metrics |
+| `VERBOSE` | `false` | `true` / `false` (`1` / `0`) | Echoes logs to console in `cli`; enables extra diagnostics |
+| `LOCAL_SOUND` | `false` | `true` / `false` (`1` / `0`) | Emits terminal bell (`\x07`) when spots appear or increase |
+| `TELEGRAM_ENABLED` | `true` | `true` / `false` (`1` / `0`) | Enables `npm run bot` |
+| `TELEGRAM_BOT_TOKEN` | *(empty)* | Token from `@BotFather` | Required only for `npm run bot` (automatically redacted in logs) |
+| `DATABASE_PATH` | `./data/monitor.db` | non-empty path | Path to the Telegram bot SQLite database |
+| `DEFAULT_URGENT_NOTIFICATIONS` | `false` | `true` / `false` (`1` / `0`) | Initial urgent notification setting for new period trackings |
+| `TURNSTILE_SITE_KEY` | *(empty)* | Cloudflare Site Key | Custom Site Key for `custom` Turnstile mode in `mock_site` |
+| `TURNSTILE_SECRET_KEY` | *(empty)* | Cloudflare Secret Key | Custom Secret Key for `custom` Turnstile mode (automatically redacted in logs) |
+| `MOCK_DEFAULT_HOLD_SECONDS` | `360` | `1..86400` | Default slot hold duration (OTP timer) in `mock_site` |
+| `MOCK_DEFAULT_OTP` | `123456` | `4..8` digits | Fixed OTP code in `mock_site` |
 
 ---
 
-## Правила моніторингу, таймінги та TLS
+## Monitoring Rules, Timings, and TLS
 
-- **4-денне вікно:** сайт показує поточну дату в Туреччині (`Europe/Istanbul`) та 3 наступні дні (`FALLBACK_DAYS=4`). Інтервали, що вже почалися за турецьким часом, ігноруються.
-- **Класифікація слотів (`src/model.ts`):**
+- **4-day window:** The site displays today in Turkey (`Europe/Istanbul`) plus the next 3 days (`FALLBACK_DAYS=4`). Slots whose start time has already passed in Turkey time are excluded.
+- **Slot classification (`src/model.ts`):**
   - `AVAILABLE`: `kalan > 0 && acik === true && kapali === false`
   - `OCCUPIED`: `kalan === 0 && acik === false && kapali === false`
-  - `UNKNOWN`: будь-яка інша комбінація, суперечливі денні підсумки (`gunAlinabilir`, `gunKalan`, `gunKapasite`) або пропуски у 30-хвилинній сітці. Невідомий стан чи помилка API не вважаються зникненням місць.
-- **Таймінги та повтори (`src/request-coordinator.ts`):**
-  - Перший запит при старті виконується **миттєво** — збережені старі паузи не блокують запуск, а завислий прапор `in_flight` у `request-state.db` автоматично скидається із записом `[WARN]`.
-  - При мережевих помилках чи HTTP 429/5xx наступна спроба планується через штатний інтервал (`interval` або `periodInterval`, наприклад `10 s` / `60 s`) без експоненційного backoff. Якщо задано `RESPECT_RETRY_AFTER=true`, довший заголовок `Retry-After` має пріоритет.
-- **TLS і системні сертифікати:** усі мережеві npm-скрипти (`start`, `once`, `watch:period`, `bot`, `booking`, `booking:live`, `mock:site`) запускаються з прапором Node.js `--use-system-ca`, що забезпечує коректну перевірку сертифікатів через системне сховище (зокрема для Proxy в `mock_site` на Windows). Додатково підтримується змінна середовища `NODE_EXTRA_CA_CERTS`. При помилках у `fetch()` логер розгортає весь ланцюжок `err.cause` (код + повідомлення).
+  - `UNKNOWN`: any other combination, contradictory daily totals (`gunAlinabilir`, `gunKalan`, `gunKapasite`), or missing 30-minute slots. Unknown states or API errors are never treated as spots disappearing.
+- **Timings and retries (`src/request-coordinator.ts`):**
+  - The first request on startup executes **immediately** — stale saved pauses do not block startup, and a leftover `in_flight` flag in `request-state.db` is automatically cleared with a `[WARN]` log entry.
+  - On network errors or HTTP 429/5xx, the next retry is scheduled at the normal polling interval (`interval` or `periodInterval`, e.g., `10 s` / `60 s`) without exponential backoff. If `RESPECT_RETRY_AFTER=true`, a longer `Retry-After` header takes precedence.
+- **TLS and system certificates:** All network-enabled npm scripts (`start`, `once`, `watch:period`, `bot`, `booking`, `booking:live`, `mock:site`) run with Node.js `--use-system-ca` so system trusted certificates are used (including for `mock_site` Proxy on Windows). `NODE_EXTRA_CA_CERTS` is also supported. On `fetch()` errors, the logger unwraps the full `err.cause` chain (`code` + `message`).
 
 ---
 
-## Логи та метрики
+## Logs and Metrics
 
-> Оскільки папка `logs/` додана до `.gitignore`, її файли не зберігаються в Git — нижче задокументовано актуальний формат і реальні приклади записів.
+> Because `logs/` is listed in `.gitignore`, its files are not committed to Git. The format and real examples are documented below.
 
-### Файли логів (`logs/monitor.log` та `logs/users.log`)
+### Log Files (`logs/monitor.log` and `logs/users.log`)
 
-- **Формат рядка:** `[YYYY-MM-DD HH:mm:ss +03:00] [LEVEL] [component] message`
-- **Компоненти (`LogComponent`):** `app`, `http`, `monitor`, `tg_bot`, `live`, `browser`, `turnstile`, `mock`.
-- **Ротація та очищення:** при переході доби за `Europe/Istanbul` поточний файл перейменовується в `monitor.YYYY-MM-DD.log` або `users.YYYY-MM-DD.log` і автоматично видаляється після `LOG_RETENTION_DAYS` днів.
-- **Безпека:** `TELEGRAM_BOT_TOKEN` і `TURNSTILE_SECRET_KEY` автоматично замінюються на `[REDACTED]` / `[REDACTED_TOKEN]`.
-- **Консоль `mock:site`:** у терміналі Mock-сайт виводить лише `WARN` та `ERROR`, тоді як у `logs/monitor.log` записує події відповідно до `LOG_LEVEL`.
-- **Підказка для `IS_REAL=false`:** якщо локальний `mock_site` не запущено, `src/http.ts` додає підказку `Start it with "npm run mock:site" or "docker compose up -d"`.
+- **Line format:** `[YYYY-MM-DD HH:mm:ss +03:00] [LEVEL] [component] message`
+- **Components (`LogComponent`):** `app`, `http`, `monitor`, `tg_bot`, `live`, `browser`, `turnstile`, `mock`.
+- **Rotation and cleanup:** On a new date in `Europe/Istanbul`, the active log file is rotated to `monitor.YYYY-MM-DD.log` or `users.YYYY-MM-DD.log` and automatically deleted after `LOG_RETENTION_DAYS` days.
+- **Secret redaction:** `TELEGRAM_BOT_TOKEN` and `TURNSTILE_SECRET_KEY` are automatically masked as `[REDACTED]` / `[REDACTED_TOKEN]`.
+- **`mock:site` console behavior:** Only `WARN` and `ERROR` lines are printed to the terminal, while `logs/monitor.log` records all events matching `LOG_LEVEL`.
+- **`IS_REAL=false` hint:** When the local Mock site is not running, `src/http.ts` appends `Start it with "npm run mock:site" or "docker compose up -d"`.
 
-**Приклад записів `logs/monitor.log`:**
+**Sample `logs/monitor.log` entries:**
 
 ```text
 [2026-12-18 11:02:10 +03:00] [INFO] [app] Monitor started (mode: mock, interval: 1 m, delay: 0 ms, target: http://localhost:8787).
@@ -206,7 +206,7 @@ docker compose down
 [2026-12-18 11:04:31 +03:00] [INFO] [live] BOOKED 2026-12-18 14:00-14:30 | Booking number: HB-20261218-0001 (total: 19.4 s)
 ```
 
-**Приклад записів `logs/users.log`:**
+**Sample `logs/users.log` entries:**
 
 ```text
 [2026-12-18 11:05:01 +03:00] [INFO] [tg_bot] user=1 action=registered
@@ -218,14 +218,14 @@ docker compose down
 [2026-12-18 11:06:10 +03:00] [INFO] [tg_bot] user=1 tracking=21 action=tracking_deleted
 ```
 
-### Метрики (`logs/metrics.jsonl` та `npm run metrics`)
+### Metrics (`logs/metrics.jsonl` and `npm run metrics`)
 
-Усі таймери (у мілісекундах) і лічильники записуються у форматі NDJSON до `logs/metrics.jsonl`. Кожен рядок містить поля: `ts` (ISO `+03:00`), `session` (наприклад `s_533c`), `mode` (`mock` | `real`), `type` (`timing` | `counter`), `name`, `value` та опціональний `tags`.
+All timings (in milliseconds) and counters are recorded as NDJSON lines in `logs/metrics.jsonl`. Each record contains `ts` (ISO `+03:00`), `session` (e.g., `s_533c`), `mode` (`mock` | `real`), `type` (`timing` | `counter`), `name`, `value`, and optional `tags`.
 
-- **Основні таймери (`timing`):** `poll_interval_actual_ms`, `poll_drift_ms`, `scheduler_wait_ms`, `request_queue_wait_ms`, `availability_request_ms`, `response_validation_ms`, `candidate_selection_ms`, `event_processing_ms`, `telegram_queue_wait_ms`, `telegram_send_ms`, `detection_to_telegram_sent_ms`, `browser_startup_ms`, `context_creation_ms`, `page_navigation_ms`, `date_selection_ms`, `slot_selection_ms`, `form_fill_ms`, `form_validation_ms`, `detection_to_form_ready_ms`, `turnstile_ready_ms`, `baslat_request_ms`, `otp_verify_ms`, `booking_attempt_total_ms`, `local_notification_ms`.
-- **Лічильники (`counter`):** `http_requests_total`, `slots_detected_total`, `booking_attempts_total`, `turnstile_events_total`, `telegram_deliveries_total`.
+- **Timings (`timing`):** `poll_interval_actual_ms`, `poll_drift_ms`, `scheduler_wait_ms`, `request_queue_wait_ms`, `availability_request_ms`, `response_validation_ms`, `candidate_selection_ms`, `event_processing_ms`, `telegram_queue_wait_ms`, `telegram_send_ms`, `detection_to_telegram_sent_ms`, `browser_startup_ms`, `context_creation_ms`, `page_navigation_ms`, `date_selection_ms`, `slot_selection_ms`, `form_fill_ms`, `form_validation_ms`, `detection_to_form_ready_ms`, `turnstile_ready_ms`, `baslat_request_ms`, `otp_verify_ms`, `booking_attempt_total_ms`, `local_notification_ms`.
+- **Counters (`counter`):** `http_requests_total`, `slots_detected_total`, `booking_attempts_total`, `turnstile_events_total`, `telegram_deliveries_total`.
 
-**Приклад рядків `logs/metrics.jsonl`:**
+**Sample `logs/metrics.jsonl` lines:**
 
 ```json
 {"ts":"2026-12-18T00:49:56.183+03:00","session":"s_533c","mode":"mock","type":"timing","name":"scheduler_wait_ms","value":0.074}
@@ -238,7 +238,7 @@ docker compose down
 {"ts":"2026-12-18T00:50:08.323+03:00","session":"s_533c","mode":"mock","type":"counter","name":"booking_attempts_total","value":1,"tags":{"outcome":"challenge_failed"}}
 ```
 
-**Приклад виводу `npm run metrics -- --last`:**
+**Sample `npm run metrics -- --last` output:**
 
 ```text
 > tirparklarimonitor@1.0.0 metrics
@@ -280,22 +280,22 @@ Session summary / counters:
 
 ---
 
-## Локальні файли стану (`data/`)
+## Local State Files (`data/`)
 
-Усі файли стану виключені з Git (`.gitignore`):
+All state files are excluded from Git (`.gitignore`):
 
-- `data/state.json` — останні підтверджені стани слотів для CLI-монітора.
-- `data/available_slots.txt` — хронологічний журнал появ та збільшень кількості місць (`AVAILABLE_NEW`, `AVAILABLE_RETURNED`, `AVAILABLE_INCREASE`).
-- `data/request-state.db` — SQLite-сховище останніх знімків, пауз координатора та стану спроб `booking:live`.
-- `data/collector-lock.db` — міжпроцесне блокування збирача (при `IS_REAL=true`).
-- `data/monitor.db` — SQLite-база Telegram-бота (користувачі, відстеження, черга доставки).
-- `data/booking/` — зашифровані завдання `npm run booking` (`AES-256-GCM`).
+- `data/state.json` — latest confirmed slot states for the CLI monitor.
+- `data/available_slots.txt` — chronological log of newly appeared and increased spots (`AVAILABLE_NEW`, `AVAILABLE_RETURNED`, `AVAILABLE_INCREASE`).
+- `data/request-state.db` — SQLite store for latest snapshots, coordinator pauses, and `booking:live` attempt state.
+- `data/collector-lock.db` — inter-process collector lock (active when `IS_REAL=true`).
+- `data/monitor.db` — Telegram bot SQLite database (users, trackings, delivery queue).
+- `data/booking/` — encrypted `npm run booking` profiles (`AES-256-GCM`).
 
 ---
 
 ## CI (`.github/workflows/ci.yml`)
 
-На кожен `push` у `main` і `pull_request` у `main` автоматично виконуються:
+Every `push` to `main` and `pull_request` targeting `main` runs:
 1. `npm ci`
 2. `npx playwright install --with-deps chromium`
 3. `npm run build` (`tsc --noEmit`)
