@@ -1,8 +1,8 @@
 {
   "name": "tirparklarimonitor",
   "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "description": "Availability monitor, Telegram bot, CLI & Playwright booking assistant for Hamzabeyli TIR Park — with a local Mock site, tabbed /admin panel, Proxy, and Cloudflare Turnstile.",
+  "main": "cli/index.ts",
   "scripts": {
     "test": "vitest run",
     "start": "node --use-system-ca --import tsx cli/index.ts",
@@ -16,9 +16,32 @@
     "monitoring:resume": "node --import tsx cli/resume.ts",
     "metrics": "node --import tsx cli/metrics-report.ts"
   },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "keywords": [
+    "tirparklari",
+    "hamzabeyli",
+    "typescript",
+    "nodejs",
+    "telegram-bot",
+    "grammy",
+    "playwright",
+    "vitest",
+    "sqlite",
+    "docker",
+    "docker-compose",
+    "mock-server",
+    "cloudflare-turnstile",
+    "monitoring"
+  ],
+  "author": "FryMondo",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/FryMondo/TirParklariMonitor.git"
+  },
+  "bugs": {
+    "url": "https://github.com/FryMondo/TirParklariMonitor/issues"
+  },
+  "homepage": "https://github.com/FryMondo/TirParklariMonitor#readme",
   "dependencies": {
     "dotenv": "^18.0.9",
     "grammy": "^1.46.0",
