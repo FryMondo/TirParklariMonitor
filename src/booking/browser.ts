@@ -66,14 +66,14 @@ export async function prepareForm(page:Page,job:Job,slot:Slot):Promise<Preparati
   await page.locator('#inUyruk').selectOption('2');
   await page.locator('#inCountry').selectOption('UA');
   const dial=await page.locator('#inCountry option:checked').getAttribute('data-dial');
-  if(dial!=='380')throw new Error('Код країни UA змінився на сайті.');
+  if(dial!=='380')throw new Error('Country code UA changed on the site.');
   await page.locator('#inPhone').fill(job.phone);
   await page.locator('#kanalEposta').check();
   await page.locator('#inEposta').fill(job.email);
   const expected:Record<string,string>={'#inCekici':job.tractor,'#inDorse':job.trailer,'#inMrn':job.mrn,'#inBelgeTuru':'1','#inKategori':'5','#inUyruk':'2','#inCountry':'UA','#inEposta':job.email};
-  for(const [selector,value] of Object.entries(expected))if((await page.locator(selector).inputValue()).trim()!==value)throw new Error(`Сайт змінив значення поля ${selector}; перевірте форму вручну.`);
+  for(const [selector,value] of Object.entries(expected))if((await page.locator(selector).inputValue()).trim()!==value)throw new Error(`Site changed field ${selector}; inspect the form manually.`);
   const phone=(await page.locator('#inPhone').inputValue()).replace(/\D/g,'');
-  if(phone!==job.phone || !await page.locator('#yukVar').isChecked() || !await page.locator('#kanalEposta').isChecked() || await page.locator('#inDorseYok').isChecked())throw new Error('Значення форми не збігаються з введеними даними.');
+  if(phone!==job.phone || !await page.locator('#yukVar').isChecked() || !await page.locator('#kanalEposta').isChecked() || await page.locator('#inDorseYok').isChecked())throw new Error('Form values do not match entered data.');
   if(!await stillSelected(page,job,slot))return 'SLOT_UNAVAILABLE';
   return 'READY';
 }

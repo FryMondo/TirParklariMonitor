@@ -7,7 +7,7 @@ import { jobSchema, type Job } from './job.js';
 const envelope=z.object({version:z.literal(1),salt:z.string(),iv:z.string(),tag:z.string(),ciphertext:z.string()});
 const key=(password:string,salt:Buffer)=>scryptSync(password,salt,32,{N:32768,r:8,p:1,maxmem:64*1024*1024});
 export async function saveJob(job:Job,password:string,dir='data/booking'):Promise<string> {
-  if(password.length<12)throw new Error('Пароль для файлу має містити щонайменше 12 символів.');
+  if(password.length<12)throw new Error('File password must be at least 12 characters long.');
   const salt=randomBytes(16),iv=randomBytes(12),secret=key(password,salt);
   try {
     const cipher=createCipheriv('aes-256-gcm',secret,iv),data=Buffer.concat([cipher.update(JSON.stringify(jobSchema.parse(job)),'utf8'),cipher.final()]);
@@ -17,11 +17,11 @@ export async function saveJob(job:Job,password:string,dir='data/booking'):Promis
   } finally {secret.fill(0);}
 }
 export async function loadJob(path:string,password:string):Promise<Job> {
-  const bytes=await readFile(path);if(bytes.length>65536)throw new Error('Файл завдання завеликий.');
+  const bytes=await readFile(path);if(bytes.length>65536)throw new Error('Job file is too large.');
   try {
     const data=envelope.parse(JSON.parse(bytes.toString('utf8'))),salt=Buffer.from(data.salt,'base64'),iv=Buffer.from(data.iv,'base64'),tag=Buffer.from(data.tag,'base64');
-    if(salt.length!==16||iv.length!==12||tag.length!==16)throw new Error('Невірна структура');
+    if(salt.length!==16||iv.length!==12||tag.length!==16)throw new Error('Invalid structure');
     const secret=key(password,salt);
     try {const decipher=createDecipheriv('aes-256-gcm',secret,iv);decipher.setAuthTag(tag);return jobSchema.parse(JSON.parse(Buffer.concat([decipher.update(Buffer.from(data.ciphertext,'base64')),decipher.final()]).toString('utf8')));} finally {secret.fill(0);}
-  } catch {throw new Error('Не вдалося відкрити завдання: неправильний пароль або пошкоджений файл.');}
+  } catch {throw new Error('Failed to open job: wrong password or corrupted file.');}
 }

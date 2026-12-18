@@ -5,7 +5,8 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { loadConfig } from '../src/config.js';
 import { validDate } from '../src/core.js';
-import { formatIsoIstanbul, Logger } from '../src/logger.js';
+import { formatError, formatIsoIstanbul, Logger } from '../src/logger.js';
+import { integer } from '../src/poll-config.js';
 import { options } from '../src/booking/live-options.js';
 import { dateLabel } from '../src/view.js';
 import { RealDataProxy } from './proxy.js';
@@ -20,6 +21,7 @@ export type MockServerOptions = {
   turnstile?: TurnstileService;
   realBaseUrl?: string;
   proxyFetch?: typeof fetch;
+  proxyTimeoutMs?: number;
   turnstileMode?: TurnstileMode;
   turnstileSiteKey?: string;
   turnstileSecretKey?: string;
@@ -201,6 +203,7 @@ function buildAdminSnapshot(state: MockState, proxy: RealDataProxy, turnstile: T
   const days = dates.map((date) => ({
     date,
     label: dateLabel(date),
+    pastCutoffMinutes: state.getPastCutoffMinutes(date),
     availability: state.getAvailability(date),
   }));
   const holds = state.getActiveHolds().map((h) => ({
@@ -265,6 +268,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
     opts.proxy ??
     new RealDataProxy({
       realBaseUrl: opts.realBaseUrl,
+      timeoutMs: opts.proxyTimeoutMs,
       fetchImpl: opts.proxyFetch,
       now,
       logger,
@@ -403,7 +407,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
           return;
         }
         if (cfg.faultMode === 'delay' && cfg.faultDelayMs > 0) {
-          logger?.debug('mock', `Fault injection: delay ${cfg.faultDelayMs} мс on availability ${gun}`);
+          logger?.debug('mock', `Fault injection: delay ${cfg.faultDelayMs} ms on availability ${gun}`);
           const alive = await waitCancellable(cfg.faultDelayMs, req);
           if (!alive) return;
         }
@@ -466,7 +470,6 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
             }
 
             const statePatch: Parameters<MockState['updateConfig']>[0] = {};
-            if (body.daysCount !== undefined) statePatch.daysCount = Number(body.daysCount);
             if (body.holdSeconds !== undefined) statePatch.holdSeconds = Number(body.holdSeconds);
             if (body.fixedOtp !== undefined) statePatch.fixedOtp = String(body.fixedOtp);
             if (body.otpMode !== undefined) statePatch.otpMode = body.otpMode as 'fixed' | 'random';
@@ -497,7 +500,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
 
             logger?.info(
               'mock',
-              `[admin] Оновлено конфігурацію: source=${updatedCfg.dataSource}, validation=${updatedCfg.validationEnabled ? 'strict' : 'relaxed'}, turnstile=${turnstile.getMode()}, fault=${updatedCfg.faultMode}`,
+              `[admin] Config updated: source=${updatedCfg.dataSource}, validation=${updatedCfg.validationEnabled ? 'strict' : 'relaxed'}, turnstile=${turnstile.getMode()}, fault=${updatedCfg.faultMode}`,
             );
 
             sendJson(res, 200, {
@@ -536,6 +539,10 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
             sendJson(res, 400, { ok: false, hata: 'validation_error', ayrinti: 'Вкажіть коректні date та baslangicDakika.', sunucuZamani: formatIsoIstanbul(now()) });
             return;
           }
+          if (state.isSlotPast(date, dakika)) {
+            sendJson(res, 409, { ok: false, hata: 'slot_expired', ayrinti: 'Неможливо змінити слот, час якого вже минув.', sunucuZamani: formatIsoIstanbul(now()) });
+            return;
+          }
           const patch: Parameters<MockState['setSlot']>[2] = {};
           if (body.kalan !== undefined) patch.kalan = Number(body.kalan);
           if (body.acik !== undefined) patch.acik = Boolean(body.acik);
@@ -547,7 +554,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
             sendJson(res, 404, { ok: false, hata: 'slot_not_found', ayrinti: 'Слот не знайдено у поточному вікні.', sunucuZamani: formatIsoIstanbul(now()) });
             return;
           }
-          logger?.info('mock', `[admin] Слот ${date} ${slot.baslangic}–${slot.bitis}: kalan=${slot.kalan}, acik=${slot.acik}, kapali=${slot.kapali}`);
+          logger?.info('mock', `[admin] Slot ${date} ${slot.baslangic}-${slot.bitis}: kalan=${slot.kalan}, acik=${slot.acik}, kapali=${slot.kapali}`);
           sendJson(res, 200, {
             ok: true,
             date,
@@ -580,7 +587,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
               durationSec: body.durationSec !== undefined ? Number(body.durationSec) : undefined,
               kalan: body.kalan !== undefined ? Number(body.kalan) : undefined,
             });
-            logger?.info('mock', `[admin] Пресет ${action} для ${date} виконано (free=${result.availability.gunAlinabilir})`);
+            logger?.info('mock', `[admin] Preset ${action} applied for ${date} (free=${result.availability.gunAlinabilir})`);
             sendJson(res, 200, {
               ok: true,
               date,
@@ -626,7 +633,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
             });
             return;
           }
-          logger?.info('mock', `[admin] Знімок реальних даних у Mock: оновлено ${updatedDates.length} дн.`);
+          logger?.info('mock', `[admin] Snapshot of real data saved to Mock: updated ${updatedDates.length} day(s)`);
           sendJson(res, 200, {
             ok: true,
             updatedDates,
@@ -644,14 +651,14 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
             sendJson(res, 404, { ok: false, hata: 'hold_not_found', ayrinti: 'Активне утримання не знайдено.', sunucuZamani: formatIsoIstanbul(now()) });
             return;
           }
-          logger?.info('mock', `[admin] Скинуто утримання otpId=${otpId}`);
+          logger?.info('mock', `[admin] Released hold otpId=${otpId}`);
           sendJson(res, 200, { ok: true, otpId, sunucuZamani: formatIsoIstanbul(now()) });
           return;
         }
 
         if (method === 'DELETE' && pathname === '/admin/api/bookings') {
           const cleared = state.clearBookings();
-          logger?.info('mock', `[admin] Очищено підтверджених бронювань: ${cleared}`);
+          logger?.info('mock', `[admin] Cleared confirmed bookings: ${cleared}`);
           sendJson(res, 200, { ok: true, cleared, sunucuZamani: formatIsoIstanbul(now()) });
           return;
         }
@@ -827,9 +834,11 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
 
 if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.meta.url) {
   const cfg = loadConfig();
+  const proxyTimeoutMs = integer(process.env, 'REQUEST_TIMEOUT_SECONDS', 10, 1, 300) * 1000;
   const logger = new Logger({
     dir: 'logs',
     level: cfg.logLevel,
+    consoleLevel: 'warn',
     echoToConsole: true,
   });
   const handle = createMockServer({
@@ -838,13 +847,14 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     holdSeconds: cfg.mockDefaultHoldSeconds,
     fixedOtp: cfg.mockDefaultOtp,
     realBaseUrl: cfg.realBaseUrl,
+    proxyTimeoutMs,
     turnstileSiteKey: cfg.turnstile.siteKey,
     turnstileSecretKey: cfg.turnstile.secretKey,
     logger,
   });
 
   const shutdown = async () => {
-    logger.info('mock', 'Зупинка Mock-сайту...');
+    logger.info('mock', 'Stopping Mock site...');
     await handle.stop();
     process.exit(0);
   };
@@ -854,11 +864,11 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
   handle
     .start()
     .then((url) => {
-      logger.info('mock', `Mock-сайт Hamzabeyli запущено: ${url}/randevu/al?park=hamzabeyli&lang=uk`);
-      logger.info('mock', `Адмін-панель Mock-сайту: ${url}/admin`);
+      logger.info('mock', `Hamzabeyli Mock site started: ${url}/randevu/al?park=hamzabeyli&lang=uk`);
+      logger.info('mock', `Mock site admin panel: ${url}/admin`);
     })
     .catch((err) => {
-      logger.error('mock', `Не вдалося запустити Mock-сайт: ${String(err)}`);
+      logger.error('mock', `Failed to start Mock site: ${formatError(err)}`);
       process.exit(1);
     });
 }

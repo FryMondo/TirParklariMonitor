@@ -92,7 +92,7 @@ export class TurnstileService {
 
   setMode(mode: TurnstileMode): void {
     if (!isValidTurnstileMode(mode)) {
-      throw new Error(`Некоректний режим Turnstile: ${String(mode)}`);
+      throw new Error(`Invalid Turnstile mode: ${String(mode)}`);
     }
     this.mode = mode;
   }
@@ -133,12 +133,12 @@ export class TurnstileService {
     if (record.success) {
       this.logger?.info(
         'turnstile',
-        `siteverify OK (mode=${record.mode}, action=${record.action ?? '-'}, ${record.durationMs} мс)`,
+        `siteverify OK (mode=${record.mode}, action=${record.action ?? '-'}, ${record.durationMs} ms)`,
       );
     } else {
       this.logger?.warn(
         'turnstile',
-        `siteverify FAIL (mode=${record.mode}, codes=${codes}, ${record.durationMs} мс)`,
+        `siteverify FAIL (mode=${record.mode}, codes=${codes}, ${record.durationMs} ms)`,
       );
     }
     return { ...record, errorCodes: [...record.errorCodes] };

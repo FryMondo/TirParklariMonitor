@@ -79,6 +79,10 @@ export function notice(env: NodeJS.ProcessEnv = process.env): string {
   return '\nHamzabeyli · Місце не зарезервоване. Доступність може змінитися.\n' + bookingPageUrl(env);
 }
 
+export function cliNotice(env: NodeJS.ProcessEnv = process.env): string {
+  return '\nHamzabeyli | Spot is not reserved. Availability may change.\n' + bookingPageUrl(env);
+}
+
 export function metric(name: string, ms: number): string {
   return 'metric ' + JSON.stringify({ name, ms: Number(ms.toFixed(3)) });
 }

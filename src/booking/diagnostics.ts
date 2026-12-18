@@ -1,8 +1,13 @@
 import {validDate} from '../core.js';
 export function dateRange(input:string):[string,string] {
-  const parts=input.trim().split(/\s*\.\.\s*/).map(s=>s.replace(/^(\d{2})\.(\d{2})\.(\d{4})$/,'$3-$2-$1'));
+  const trimmed = input.trim();
+  if (!trimmed) throw Error('Date is required. Use YYYY-MM-DD or DD.MM.YYYY (or start..end).');
+  const parts=trimmed.split(/\s*\.\.\s*/).map(s=>s.replace(/^(\d{2})\.(\d{2})\.(\d{4})$/,'$3-$2-$1'));
+  if(parts.length>2)throw Error('Expected a single date or a range of two dates separated by "..".');
   const [first,last=first]=parts;
-  if(parts.length>2 || !validDate(first)||!validDate(last)||first>last)throw Error('Некоректний діапазон дат.');
+  if(!validDate(first))throw Error(`Invalid start date "${parts[0]}". Use YYYY-MM-DD or DD.MM.YYYY.`);
+  if(!validDate(last))throw Error(`Invalid end date "${parts[1] ?? ''}". Use YYYY-MM-DD or DD.MM.YYYY.`);
+  if(first>last)throw Error(`Start date (${first}) cannot be after end date (${last}).`);
   return [first,last];
 }
 export function nextDate(window:string[],range:[string,string],previous:string){

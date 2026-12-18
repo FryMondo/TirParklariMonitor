@@ -17,33 +17,33 @@ import { openRequestState, RequestStateError } from '../src/request-state.js';
 class ConfigError extends Error {}
 function missingTokenMessage():string {
   const path=resolve('.env');
-  if(!existsSync(path)) return `Файл ${path} не знайдено. Створіть його з .env.example та додайте рядок TELEGRAM_BOT_TOKEN=ваш_токен.`;
+  if(!existsSync(path)) return `File ${path} not found. Create it from .env.example and add TELEGRAM_BOT_TOKEN=your_token.`;
   let contents:Buffer;
-  try {contents=readFileSync(path);} catch {return `Не вдалося прочитати ${path}. Перевірте права доступу до файлу.`;}
-  if(contents.includes(0)) return `Файл ${path} має непідтримуване кодування. Збережіть його у форматі UTF-8.`;
+  try {contents=readFileSync(path);} catch {return `Failed to read ${path}. Check file permissions.`;}
+  if(contents.includes(0)) return `File ${path} has an unsupported encoding. Save it as UTF-8.`;
   const value=parseEnv(contents).TELEGRAM_BOT_TOKEN;
-  if(value?.trim()) return 'TELEGRAM_BOT_TOKEN у .env заданий, але його перекриває порожня змінна середовища. Закрийте термінал і відкрийте новий або видаліть порожню змінну середовища.';
-  return `У ${path} немає непорожнього TELEGRAM_BOT_TOKEN. Додайте рядок TELEGRAM_BOT_TOKEN=ваш_токен.`;
+  if(value?.trim()) return 'TELEGRAM_BOT_TOKEN is set in .env, but is overridden by an empty environment variable. Open a new terminal or unset the empty environment variable.';
+  return `No non-empty TELEGRAM_BOT_TOKEN found in ${path}. Add TELEGRAM_BOT_TOKEN=your_token.`;
 }
 function numeric(name:string,defaultValue:number,min:number,max:number):number {
   const raw=process.env[name], value=raw===undefined?defaultValue:Number(raw);
-  if(raw===''||!Number.isInteger(value)||value<min||value>max) throw new ConfigError(`${name}: очікується ціле число ${min}–${max}`);
+  if(raw===''||!Number.isInteger(value)||value<min||value>max) throw new ConfigError(`${name}: expected an integer between ${min} and ${max}`);
   return value;
 }
 function bool(name:string,defaultValue:boolean):boolean {
   const value=process.env[name];if(value===undefined)return defaultValue;
-  if(!['true','false','1','0'].includes(value))throw new ConfigError(`${name}: очікується true або false`);
+  if(!['true','false','1','0'].includes(value))throw new ConfigError(`${name}: expected true or false`);
   return value==='true'||value==='1';
 }
 async function main():Promise<void> {
-  if(!bool('TELEGRAM_ENABLED',true))throw new ConfigError('Telegram вимкнено (TELEGRAM_ENABLED=false).');
+  if(!bool('TELEGRAM_ENABLED',true))throw new ConfigError('Telegram is disabled (TELEGRAM_ENABLED=false).');
   const token=process.env.TELEGRAM_BOT_TOKEN?.trim();if(!token)throw new ConfigError(missingTokenMessage());
-  if((process.env.PARK??'hamzabeyli')!=='hamzabeyli')throw new ConfigError('PARK підтримує лише hamzabeyli.');
+  if((process.env.PARK??'hamzabeyli')!=='hamzabeyli')throw new ConfigError('PARK only supports hamzabeyli.');
   let config: ReturnType<typeof pollConfig>;
   let appConfig: ReturnType<typeof loadConfig>;
   try { config=pollConfig(); appConfig=loadConfig(); } catch(e) { throw new ConfigError((e as Error).message); }
   const retention=numeric('LOG_RETENTION_DAYS',30,1,3650),defaultUrgent=bool('DEFAULT_URGENT_NOTIFICATIONS',false);
-  const dbPath=process.env.DATABASE_PATH??'./data/monitor.db';if(!dbPath.trim())throw new ConfigError('DATABASE_PATH не може бути порожнім.');
+  const dbPath=process.env.DATABASE_PATH??'./data/monitor.db';if(!dbPath.trim())throw new ConfigError('DATABASE_PATH cannot be empty.');
   const logger = new Logger({ retentionDays: retention, level: appConfig.logLevel });
   const metrics = new MetricsRecorder({ mode: appConfig.isReal ? 'real' : 'mock' });
   const controller = new AbortController();
@@ -69,7 +69,7 @@ async function main():Promise<void> {
     const run = (fn: () => Promise<unknown>) => {
       if (controller.signal.aborted) return;
       const task = fn().catch((err) => {
-        if (!controller.signal.aborted) logger.error('tg_bot', `Помилка фонового завдання: ${formatError(err)}.`);
+        if (!controller.signal.aborted) logger.error('tg_bot', `Background task error: ${formatError(err)}.`);
       }).finally(() => tasks.delete(task));
       tasks.add(task);
     };
@@ -77,7 +77,7 @@ async function main():Promise<void> {
     logger.cleanup();
     logger.info(
       'tg_bot',
-      `Telegram-бот запускається (режим: ${appConfig.isReal ? 'real' : 'mock'}, інтервал: ${formatDuration(config.interval)}, період: ${formatDuration(config.periodInterval)}, затримка: ${config.delay} мс, ціль: ${appConfig.targetBaseUrl}).`,
+      `Telegram bot starting (mode: ${appConfig.isReal ? 'real' : 'mock'}, interval: ${formatDuration(config.interval)}, period: ${formatDuration(config.periodInterval)}, delay: ${config.delay} ms, target: ${appConfig.targetBaseUrl}).`,
     );
 
     let pollBusy = false;
@@ -111,14 +111,14 @@ async function main():Promise<void> {
     const stop = () => {
       controller.abort();
       for (const timer of timers) clearInterval(timer);
-      void bot.stop().catch((err) => logger.error('tg_bot', `Помилка зупинки Telegram polling: ${formatError(err)}.`));
+      void bot.stop().catch((err) => logger.error('tg_bot', `Error stopping Telegram polling: ${formatError(err)}.`));
     };
     process.once('SIGINT',stop);
     process.once('SIGTERM',stop);
     try {
       await bot.start({onStart:()=>{
         started = true;
-        console.log('Telegram-бот запущено. Для зупинки натисніть Ctrl+C.');
+        console.log('Telegram bot started. Press Ctrl+C to stop.');
         poll();
       }});
     } finally {
@@ -127,10 +127,10 @@ async function main():Promise<void> {
       await Promise.allSettled([...tasks]);
       process.removeListener('SIGINT',stop);
       process.removeListener('SIGTERM',stop);
-      logger.info('tg_bot', 'Telegram-бот зупинено.');
+      logger.info('tg_bot', 'Telegram bot stopped.');
     }
   } finally {
     try { repo?.close(); } finally { requestState.close(); }
   }
 }
-main().catch(e=>{console.error(e instanceof ConfigError || e instanceof RequestStateError ? e.message:'Не вдалося запустити Telegram-бота. Перевірте конфігурацію, токен і з’єднання.');process.exitCode=1;});
+main().catch(e=>{console.error(e instanceof ConfigError || e instanceof RequestStateError ? e.message:'Failed to start Telegram bot. Check configuration, token, and connection.');process.exitCode=1;});

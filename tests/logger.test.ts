@@ -1,8 +1,8 @@
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { formatDuration, formatError, formatLogTimestamp, Logger, maskPhone, redactSecrets } from '../src/logger.js';
+import { formatDuration, formatError, formatErrorDetail, formatLogTimestamp, Logger, maskPhone, redactSecrets } from '../src/logger.js';
 import { update, type State } from '../src/core.js';
 import type { Slot } from '../src/model.js';
 
@@ -18,14 +18,14 @@ afterEach(() => {
 });
 
 describe('Logger та форматування', () => {
-  it('форматує час у +03:00 та тривалості українською', () => {
+  it('форматує час у +03:00 та тривалості англійською (ASCII)', () => {
     const dt = new Date('2026-12-15T17:15:00.000Z');
     expect(formatLogTimestamp(dt)).toBe('2026-12-15 20:15:00 +03:00');
-    expect(formatDuration(14)).toBe('14 мс');
-    expect(formatDuration(1450)).toBe('1.45 с');
-    expect(formatDuration(10_000)).toBe('10 с');
-    expect(formatDuration(125_000)).toBe('2 хв 5 с');
-    expect(formatDuration(120_000)).toBe('2 хв');
+    expect(formatDuration(14)).toBe('14 ms');
+    expect(formatDuration(1450)).toBe('1.45 s');
+    expect(formatDuration(10_000)).toBe('10 s');
+    expect(formatDuration(125_000)).toBe('2 m 5 s');
+    expect(formatDuration(120_000)).toBe('2 m');
   });
 
   it('фільтрує рівні логування та маскує секрети', () => {
@@ -95,8 +95,64 @@ describe('Logger та форматування', () => {
     const debugLogs: string[] = [];
     update(state, 'hamzabeyli', '2026-11-02', slots, (m) => infoLogs.push(m), (m) => debugLogs.push(m));
 
-    expect(infoLogs).toEqual(['2026-11-02: пропущено 25 інтервалів у невідомому стані (подробиці в DEBUG).']);
+    expect(infoLogs).toEqual(['2026-11-02: skipped 25 slots in unknown state (see DEBUG for details).']);
     expect(debugLogs).toHaveLength(25);
+  });
+
+  it('розгортає ланцюжок err.cause та AggregateError і не зациклюється', () => {
+    const leaf = Object.assign(new Error('unable to verify the first certificate'), {
+      code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+    });
+    const top = new TypeError('fetch failed', { cause: leaf });
+    expect(formatErrorDetail(top)).toBe(
+      'fetch failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE: unable to verify the first certificate)',
+    );
+    expect(formatError(top)).toBe(
+      'TypeError: fetch failed (UNABLE_TO_VERIFY_LEAF_SIGNATURE: unable to verify the first certificate)',
+    );
+
+    const agg = new AggregateError(
+      [Object.assign(new Error('connect ECONNREFUSED ::1:8787'), { code: 'ECONNREFUSED' })],
+      '',
+    );
+    const aggFetch = new TypeError('fetch failed', { cause: agg });
+    expect(formatErrorDetail(aggFetch)).toContain('ECONNREFUSED');
+
+    // Cycle safety + secret redaction inside cause
+    const a: Error & { cause?: unknown } = new Error('outer');
+    const b: Error & { cause?: unknown } = new Error('secret-token-xyz', { cause: a });
+    a.cause = b;
+    expect(formatErrorDetail(a, ['secret-token-xyz'])).toContain('[REDACTED]');
+  });
+
+  it('з consoleLevel=warn виводить у консоль лише WARN та ERROR, зберігаючи INFO у файл', () => {
+    const dir = makeDir();
+    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    try {
+      const logger = new Logger({ dir, level: 'info', consoleLevel: 'warn', echoToConsole: true });
+      const now = new Date('2026-12-15T17:15:00.000Z');
+      logger.info('mock', 'info hidden from terminal', now);
+      logger.warn('mock', 'warn visible in terminal', now);
+      logger.error('mock', 'error visible in terminal', now);
+
+      expect(logSpy).not.toHaveBeenCalled();
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0][0]).toBe('[2026-12-15 20:15:00 +03:00] [WARN] [mock] warn visible in terminal');
+      expect(errSpy).toHaveBeenCalledTimes(1);
+      expect(errSpy.mock.calls[0][0]).toBe('[2026-12-15 20:15:00 +03:00] [ERROR] [mock] error visible in terminal');
+
+      const fileContent = readFileSync(join(dir, 'monitor.log'), 'utf8');
+      expect(fileContent).toContain('[INFO] [mock] info hidden from terminal');
+      expect(fileContent).toContain('[WARN] [mock] warn visible in terminal');
+      expect(fileContent).toContain('[ERROR] [mock] error visible in terminal');
+    } finally {
+      logSpy.mockRestore();
+      warnSpy.mockRestore();
+      errSpy.mockRestore();
+    }
   });
 
   it('redactSecrets не падає на порожніх секретах', () => {

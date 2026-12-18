@@ -26,7 +26,7 @@ function parseBoolean(env: NodeJS.ProcessEnv, name: string, fallback: boolean): 
   const normalized = raw.trim();
   if (normalized === 'true' || normalized === '1') return true;
   if (normalized === 'false' || normalized === '0') return false;
-  throw new Error(`${name}: очікується true або false`);
+  throw new Error(`${name}: expected true or false`);
 }
 
 function parseInteger(env: NodeJS.ProcessEnv, name: string, fallback: number, min: number, max: number): number {
@@ -35,7 +35,7 @@ function parseInteger(env: NodeJS.ProcessEnv, name: string, fallback: number, mi
   const trimmed = raw.trim();
   const value = Number(trimmed);
   if (!/^\d+$/.test(trimmed) || !Number.isInteger(value) || value < min || value > max) {
-    throw new Error(`${name}: очікується ціле число ${min}–${max}.`);
+    throw new Error(`${name}: expected an integer between ${min} and ${max}.`);
   }
   return value;
 }
@@ -46,10 +46,10 @@ function normalizeUrl(name: string, raw: string): string {
   try {
     parsed = new URL(trimmed);
   } catch {
-    throw new Error(`${name}: некоректна адреса "${raw}".`);
+    throw new Error(`${name}: invalid URL "${raw}".`);
   }
   if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
-    throw new Error(`${name}: некоректна адреса "${raw}" (дозволено лише http або https).`);
+    throw new Error(`${name}: invalid URL "${raw}" (only http or https is allowed).`);
   }
   return trimmed.replace(/\/+$/, '');
 }
@@ -61,14 +61,14 @@ function parseLogLevel(env: NodeJS.ProcessEnv): LogLevel {
   if ((LOG_LEVELS as readonly string[]).includes(normalized)) {
     return normalized as LogLevel;
   }
-  throw new Error('LOG_LEVEL: очікується debug, info, warn або error.');
+  throw new Error('LOG_LEVEL: expected debug, info, warn, or error.');
 }
 
 function parseMockHost(env: NodeJS.ProcessEnv): string {
   const raw = env.MOCK_HOST;
   if (raw === undefined) return 'localhost';
   const trimmed = raw.trim();
-  if (!trimmed) throw new Error('MOCK_HOST не може бути порожнім.');
+  if (!trimmed) throw new Error('MOCK_HOST cannot be empty.');
   return trimmed;
 }
 
@@ -77,13 +77,12 @@ function parseOtp(env: NodeJS.ProcessEnv): string {
   if (raw === undefined) return '123456';
   const trimmed = raw.trim();
   if (!/^\d{4,8}$/.test(trimmed)) {
-    throw new Error('MOCK_DEFAULT_OTP: очікується 4–8 цифр.');
+    throw new Error('MOCK_DEFAULT_OTP: expected 4-8 digits.');
   }
   return trimmed;
 }
 
 export function isReal(env: NodeJS.ProcessEnv = process.env): boolean {
-  // За замовчуванням true для зворотної сумісності, доки mock_site не реалізовано (Етап 3).
   return parseBoolean(env, 'IS_REAL', true);
 }
 

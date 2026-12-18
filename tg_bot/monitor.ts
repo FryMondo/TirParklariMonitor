@@ -2,7 +2,7 @@ import { classify, contradictoryTotals, missingCoverage, type Slot } from '../sr
 import { fallbackDates, istanbulDate } from '../src/core.js';
 import { fetchDate } from '../src/http.js';
 import { RequestCoordinator, type Outcome, type Result } from '../src/request-coordinator.js';
-import { clockMinutes, dateLabel, inScope, placeWord } from '../src/view.js';
+import { clockMinutes, dateLabel, inScope } from '../src/view.js';
 import { Repository, type Tracking, type StoredSlot } from './database.js';
 import { Logger } from '../src/logger.js';
 
@@ -12,6 +12,7 @@ export function pollTickMs(config: MonitorConfig): number {
   return Math.min(1000, config.interval, config.periodInterval ?? config.interval);
 }
 function formatTime(minutes:number):string {return minutes===1440?'24:00':`${String(Math.floor(minutes/60)).padStart(2,'0')}:${String(minutes%60).padStart(2,'0')}`;}
+function placeWordUk(n:number):string { const a=n%100,b=n%10; return a>=11 && a<=14 ? 'місць' : b===1 ? 'місце' : b>=2 && b<=4 ? 'місця' : 'місць'; }
 export function trackingLabel(t:Tracking):string {
   return t.type==='GENERAL'?'Загальне відстеження':`Відстеження: ${dateLabel(t.date!)} ${formatTime(t.start!)}–${formatTime(t.end!)}`;
 }
@@ -65,8 +66,8 @@ export function formatAvailability(results:Map<string,Result>, now:Date, t?:Trac
     const available = contradictory ? [] : relevant.filter(s=>classify(s)==='AVAILABLE').sort((a,b)=>a.baslangicDakika-b.baslangicDakika);
     if (available.length) {
       const sum=available.reduce((n,s)=>n+s.kalan,0);
-      lines.push(`${sum} ${placeWord(sum)}`);
-      for(const s of available) lines.push(`${s.baslangic}–${s.bitis} — ${s.kalan} ${placeWord(s.kalan)}`);
+      lines.push(`${sum} ${placeWordUk(sum)}`);
+      for(const s of available) lines.push(`${s.baslangic}–${s.bitis} — ${s.kalan} ${placeWordUk(s.kalan)}`);
     } else if (!stale && !partial) lines.push('Вільних місць наразі немає.');
   }
   return lines.join('\n') || '⚠️ Актуальні дані відсутні.';
@@ -195,7 +196,7 @@ export class SharedMonitor {
       }
     }
     this.applyPending(this.repo.list(),intervals);
-    if(due.size) this.logger.debug('monitor',`Цикл опитування: дати=${[...due.keys()].join(', ')}, відстежень=${active.length}, запитів=${this.requests.stats.requests}, успішно=${this.requests.stats.successes}, помилок=${this.requests.stats.errors}.`);
+    if(due.size) this.logger.debug('monitor',`Poll cycle: dates=${[...due.keys()].join(', ')}, trackings=${active.length}, requests=${this.requests.stats.requests}, successes=${this.requests.stats.successes}, errors=${this.requests.stats.errors}.`);
   }
   private applyPending(active:Tracking[],intervals:Map<string,number>) {
     const started=performance.now();
@@ -249,7 +250,7 @@ export class SharedMonitor {
               const text=`${title}\n${trackingLabel(t)}\n${dateLabel(date)} ${s.baslangic}–${s.bitis}: ${prior.count} → ${count}\nПеревірено: ${checkedTime.format(detectedAt)} (TR)`;
               this.repo.enqueue(t.id,'CHANGE',text+notice(),key,detectedAt);
               audible ||= count>prior.count;queued=true;
-              this.logger.info('monitor',`${date} ${s.baslangic}–${s.bitis}: зміна місць (${prior.count} → ${count}).`);
+              this.logger.info('monitor',`${date} ${s.baslangic}-${s.bitis}: spots changed (${prior.count} -> ${count}).`);
               if(count>prior.count) {
                 this.metrics?.count('slots_detected_total',1,{date,event:prior.count===0?'new':'increase'});
               }

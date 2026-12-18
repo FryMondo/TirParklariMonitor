@@ -12,7 +12,7 @@ export class Repository {
     if(path!==':memory:') mkdirSync(dirname(path),{recursive:true});
     this.db=new DatabaseSync(path); this.db.exec('PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;');
     const version=Number((this.db.prepare('PRAGMA user_version').get() as {user_version:number}).user_version);
-    if(version>1) throw new Error('База має новішу версію схеми.');
+    if(version>1) throw new Error('Database has a newer schema version.');
     if(version===0) this.db.exec(`BEGIN;
       CREATE TABLE users (id INTEGER PRIMARY KEY, telegram_user_id INTEGER NOT NULL UNIQUE, chat_id INTEGER NOT NULL, created_at INTEGER NOT NULL, last_active INTEGER NOT NULL);
       CREATE TABLE trackings (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, type TEXT NOT NULL CHECK(type IN ('GENERAL','PERIOD')), date TEXT, start INTEGER, end INTEGER, status TEXT NOT NULL CHECK(status IN ('ACTIVE','WAITING_FOR_DATE')), urgent INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);

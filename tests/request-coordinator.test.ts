@@ -148,7 +148,7 @@ it('виконує перший запит миттєво після перез�
     });
 
   try {
-    expect(() => openRequestState(dir)).toThrow('вже працює збирач');
+    expect(() => openRequestState(dir)).toThrow('collector is already running');
     // Simulate legacy pause & in-flight crash in SQLite
     store.save({ reason: 'rate_limit', until: start + 900_000, last429: start, strikes: 3, successes: 0, stopped: true });
     store.journal!.begin(start - 5000);
@@ -307,9 +307,9 @@ it.each([false, true])('SQLite fail-closed при невдалому запис�
     const requests = make();
     if (!update) {
       const batch = await Promise.allSettled([requests.request(date, 60000, 'background'), requests.request(nextDate, 60000, 'manual')]);
-      expect(batch[0]).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('HTTP-запити заблоковано') } });
+      expect(batch[0]).toMatchObject({ status: 'rejected', reason: { message: expect.stringContaining('HTTP requests blocked') } });
       expect(batch[1]).toMatchObject({ status: 'fulfilled', value: { recovery: { phase: 'blocked' } } });
-      expect(log).toHaveBeenCalledWith(expect.stringContaining('Критична помилка запису сховища'));
+      expect(log).toHaveBeenCalledWith(expect.stringContaining('Critical storage write error'));
       expect(client).toHaveBeenCalledTimes(1);
     } else {
       const res = await requests.request(date, 60000, 'background');
@@ -411,7 +411,7 @@ it('блокує паралельний запуск у real-режимі та �
     vi.stubEnv('IS_REAL', 'true');
     const realPrimary = openRequestState(realDir);
     try {
-      expect(() => openRequestState(realDir)).toThrow('вже працює збирач');
+      expect(() => openRequestState(realDir)).toThrow('collector is already running');
     } finally {
       realPrimary.close();
     }

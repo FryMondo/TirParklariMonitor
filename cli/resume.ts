@@ -4,10 +4,10 @@ const store = openRequestState();
 try {
   const pause = store.load();
   if (!pause) {
-    console.log('Активної паузи або зупинки немає.');
+    console.log('No active pause or suspension found.');
   } else {
     store.save(undefined);
-    console.log('Збережену паузу моніторингу очищено.');
+    console.log('Saved monitoring pause cleared.');
   }
 } finally {
   store.close();

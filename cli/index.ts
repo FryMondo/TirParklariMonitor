@@ -15,7 +15,7 @@ import { clockMinutes, compare, dateLabel, inScope, markMissing, observations, p
 
 function number(name: string, fallback: number, min: number, max: number): number {
   const raw = process.env[name], n = raw === undefined ? fallback : Number(raw);
-  if (!Number.isInteger(n) || n < min || n > max || raw === '') throw new Error(`${name}: очікується ціле число від ${min} до ${max}`);
+  if (!Number.isInteger(n) || n < min || n > max || raw === '') throw new Error(`${name}: expected an integer from ${min} to ${max}`);
   return n;
 }
 
@@ -30,9 +30,9 @@ async function wait(ms: number, signal: AbortSignal): Promise<void> {
 
 function config() {
   const park = process.env.PARK ?? 'hamzabeyli';
-  if (park !== 'hamzabeyli') throw new Error('PARK підтримує лише hamzabeyli');
+  if (park !== 'hamzabeyli') throw new Error('PARK only supports hamzabeyli');
   const verbose = process.env.VERBOSE ?? 'false';
-  if (!['true', 'false', '1', '0'].includes(verbose)) throw new Error('VERBOSE: true, false, 1 або 0');
+  if (!['true', 'false', '1', '0'].includes(verbose)) throw new Error('VERBOSE: expected true, false, 1, or 0');
   const appConfig = loadConfig();
   return {
     park,
@@ -65,10 +65,10 @@ async function selectPeriod(days: number, signal: AbortSignal): Promise<Period> 
     let date = '';
     while (!signal.aborted) {
       try {
-        date = parseDateInput(await rl.question('Введіть дату (DD.MM.YYYY): ', { signal }));
+        date = parseDateInput(await rl.question('Enter date (DD.MM.YYYY): ', { signal }));
         const dates = fallbackDates(days, []);
         if (!dates.includes(date)) {
-          console.log(`Дата поза доступним діапазоном: ${dateLabel(dates[0])}–${dateLabel(dates.at(-1)!)}.`);
+          console.log(`Date is outside the available window: ${dateLabel(dates[0])}-${dateLabel(dates.at(-1)!)}.`);
           continue;
         }
         break;
@@ -79,9 +79,9 @@ async function selectPeriod(days: number, signal: AbortSignal): Promise<Period> 
     }
     while (!signal.aborted) {
       try {
-        const period = parsePeriod(date, await rl.question('Введіть період (HH:mm-HH:mm): ', { signal }));
+        const period = parsePeriod(date, await rl.question('Enter period (HH:mm-HH:mm): ', { signal }));
         if (periodExpired(period, days, new Date())) {
-          console.log('Дата або вибраний період уже неактуальні.');
+          console.log('Selected date or period is no longer active.');
           continue;
         }
         return period;
@@ -90,7 +90,7 @@ async function selectPeriod(days: number, signal: AbortSignal): Promise<Period> 
         console.log(String(e instanceof Error ? e.message : e));
       }
     }
-    throw new Error('Моніторинг зупинено.');
+    throw new Error('Monitoring stopped.');
   } finally {
     rl.close();
   }
@@ -102,7 +102,7 @@ async function main() {
   const controller = new AbortController();
   const c = { ...base, interval: process.argv.includes('--period') ? periodInterval : base.interval };
   const stop = () => {
-    console.log('\nМоніторинг зупинено.');
+    console.log('\nMonitoring stopped.');
     controller.abort();
   };
   process.once('SIGINT', stop);
@@ -129,15 +129,15 @@ async function main() {
 
   let previous: Snapshot | undefined;
   const requestState = openRequestState();
-  console.log('Перевіряємо доступність Hamzabeyli...');
+  console.log('Checking Hamzabeyli availability...');
 
   try {
     logger.info(
       'app',
-      `Монітор запущено (режим: ${appConfig.isReal ? 'real' : 'mock'}, інтервал: ${formatDuration(c.interval)}, затримка: ${c.delay} мс, ціль: ${appConfig.targetBaseUrl}).`,
+      `Monitor started (mode: ${appConfig.isReal ? 'real' : 'mock'}, interval: ${formatDuration(c.interval)}, delay: ${c.delay} ms, target: ${appConfig.targetBaseUrl}).`,
     );
     if (process.env.FALLBACK_DATES) {
-      logger.warn('app', 'FALLBACK_DATES більше не використовується: дати обчислюються від поточної дати Туреччини.');
+      logger.warn('app', 'FALLBACK_DATES is no longer used: dates are computed from current Turkey date.');
     }
 
     const requests = new RequestCoordinator({
@@ -151,7 +151,7 @@ async function main() {
 
     do {
       if (period && periodExpired(period, c.days, new Date())) {
-        console.log('Обрана дата або період уже минули. Моніторинг завершено.');
+        console.log('Selected date or period has already passed. Monitoring finished.');
         break;
       }
       const dates = period ? [period.date] : fallbackDates(c.days, []);
@@ -159,9 +159,10 @@ async function main() {
       let retryDelay = 0;
       let halted = false;
       let stoppedByTls = false;
+      let mockHintPrinted = false;
       let newEvents = 0;
 
-      logger.debug('monitor', `Початок циклу перевірки: ${dates.join(', ')}.`);
+      logger.debug('monitor', `Starting check cycle: ${dates.join(', ')}.`);
       for (let i = 0; i < dates.length && !controller.signal.aborted; i++) {
         if (period && periodExpired(period, c.days, new Date())) break;
         const date = dates[i];
@@ -170,21 +171,25 @@ async function main() {
         if (!data) {
           snapshot.incomplete = true;
           snapshot.failed.push(date);
+          if (!appConfig.isReal && result.error?.includes('ECONNREFUSED') && !mockHintPrinted) {
+            mockHintPrinted = true;
+            console.error(result.error);
+          }
           if (result.state === 'rate_limited') {
             halted = true;
             retryDelay = Math.max(0, result.nextAt! - Date.now());
             if (!previous?.failed.length) {
-              console.log(`Сервіс обмежив запити. Наступна спроба через ${formatDuration(retryDelay)}.`);
+              console.log(`Service rate-limited requests. Next attempt in ${formatDuration(retryDelay)}.`);
             }
-            logger.warn('http', `Обмеження запитів: наступна спроба через ${formatDuration(retryDelay)}.`);
+            logger.warn('http', `Rate limited: next attempt in ${formatDuration(retryDelay)}.`);
           }
           if (result.kind === 'tls') {
             stoppedByTls = true;
-            console.error(`Не вдалося перевірити TLS-сертифікат. ${result.error ?? ''}`);
-            logger.error('http', `Не вдалося перевірити TLS-сертифікат (${result.error ?? 'помилка сертифіката'}). Моніторинг зупинено.`);
+            console.error(`TLS certificate verification failed. ${result.error ?? ''}`);
+            logger.error('http', `TLS certificate verification failed (${result.error ?? 'certificate error'}). Monitoring stopped.`);
           }
           if (result.kind === 'unauthorized' || result.kind === 'forbidden' || result.kind === 'html' || result.kind === 'content_type') {
-            logger.warn('http', `${date}: захисна сторінка або обмеження (${result.kind}) — наступна спроба через ${formatDuration(c.interval)}.`);
+            logger.warn('http', `${date}: protection page or access restriction (${result.kind}) - next attempt in ${formatDuration(c.interval)}.`);
           }
           if (halted || stoppedByTls) {
             snapshot.failed.push(...dates.slice(i + 1));
@@ -204,7 +209,7 @@ async function main() {
             incomplete: partial || current.some((o) => o.count === null),
           };
           for (const old of markMissing(previous, daySnapshot, checkedAt, period)) {
-            logger.warn('monitor', `${old.date} ${old.slot.baslangic}–${old.slot.bitis}: інтервал відсутній у відповіді; стан невідомий.`);
+            logger.warn('monitor', `${old.date} ${old.slot.baslangic}-${old.slot.bitis}: slot missing from response; state unknown.`);
           }
           snapshot.observations.push(...daySnapshot.observations);
           if (daySnapshot.incomplete) snapshot.incomplete = true;
@@ -237,18 +242,18 @@ async function main() {
                   previous.observations.some((o) => o.date === date && o.count === null) ||
                   daySnapshot.incomplete);
               if (uncertain) {
-                logger.debug('monitor', `${date} ${event.slot.baslangic}: зміна після неповних даних не підтверджена.`);
+                logger.debug('monitor', `${date} ${event.slot.baslangic}: change after incomplete data is not confirmed.`);
                 continue;
               }
               localSignal(metrics);
               const s = event.slot;
-              const line = `${timestamp()} | Hamzabeyli | ${date} | ${s.baslangic}–${s.bitis} | available=${s.kalan} | ${event.type}`;
+              const line = `${timestamp()} | Hamzabeyli | ${date} | ${s.baslangic}-${s.bitis} | available=${s.kalan} | ${event.type}`;
               await append('data/available_slots.txt', line);
               if (event.type === 'AVAILABLE_NEW') {
-                logger.info('monitor', `${date} ${s.baslangic}–${s.bitis}: з'явилися вільні місця (0 → ${s.kalan}).`);
+                logger.info('monitor', `${date} ${s.baslangic}-${s.bitis}: spots appeared (0 -> ${s.kalan}).`);
                 metrics.count('slots_detected_total', 1, { date, event: 'new' });
               } else {
-                logger.info('monitor', `${date} ${s.baslangic}–${s.bitis}: вільні місця повернулися (0 → ${s.kalan}).`);
+                logger.info('monitor', `${date} ${s.baslangic}-${s.bitis}: spots returned (0 -> ${s.kalan}).`);
                 metrics.count('slots_detected_total', 1, { date, event: 'returned' });
               }
               newEvents++;
@@ -261,7 +266,7 @@ async function main() {
                   !previous.observations.some((o) => o.date === date && o.count === null) &&
                   !daySnapshot.incomplete);
               if (comparable) {
-                logger.info('monitor', `${date} ${event.slot.baslangic}–${event.slot.bitis}: вільні місця закінчилися.`);
+                logger.info('monitor', `${date} ${event.slot.baslangic}-${event.slot.bitis}: spots sold out.`);
               }
             }
           }
@@ -270,26 +275,26 @@ async function main() {
 
       if (controller.signal.aborted) break;
       if (period && periodExpired(period, c.days, new Date())) {
-        console.log('Обрана дата або період уже минули. Моніторинг завершено.');
+        console.log('Selected date or period has already passed. Monitoring finished.');
         break;
       }
       const finishedAt = new Date();
       if (!period && dates.join(',') !== fallbackDates(c.days, [], finishedAt).join(',')) {
-        logger.info('monitor', 'Дата в Туреччині змінилася під час перевірки; починаємо новий цикл.');
+        logger.info('monitor', 'Turkey date changed during check; starting a new cycle.');
         continue;
       }
       snapshot.observations = snapshot.observations.filter((o) => inScope(o.date, o.slot, finishedAt, period));
       for (const old of markMissing(previous, snapshot, finishedAt, period)) {
-        logger.warn('monitor', `${old.date} ${old.slot.baslangic}–${old.slot.bitis}: інтервал відсутній у відповіді; стан невідомий.`);
+        logger.warn('monitor', `${old.date} ${old.slot.baslangic}-${old.slot.bitis}: slot missing from response; state unknown.`);
       }
       const { changed, changes } = compare(previous, snapshot);
       for (const change of changes.filter((x) => x.before > 0 && x.after > x.before)) {
         localSignal(metrics);
-        const line = `${timestamp()} | Hamzabeyli | ${change.date} | ${change.slot.baslangic}–${change.slot.bitis} | ${change.before} -> ${change.after} | AVAILABLE_INCREASE`;
+        const line = `${timestamp()} | Hamzabeyli | ${change.date} | ${change.slot.baslangic}-${change.slot.bitis} | ${change.before} -> ${change.after} | AVAILABLE_INCREASE`;
         await append('data/available_slots.txt', line);
         logger.info(
           'monitor',
-          `${change.date} ${change.slot.baslangic}–${change.slot.bitis}: кількість місць зросла (${change.before} → ${change.after}).`,
+          `${change.date} ${change.slot.baslangic}-${change.slot.bitis}: spot count increased (${change.before} -> ${change.after}).`,
         );
         metrics.count('slots_detected_total', 1, { date: change.date, event: 'increase' });
         newEvents++;
@@ -302,7 +307,7 @@ async function main() {
       const freePlaces = freeObs.reduce((sum, o) => sum + o.count!, 0);
       logger.info(
         'monitor',
-        `Підсумок: перевірено ${okCount}/${dates.length}; успішно ${okCount}, помилок ${snapshot.failed.length}; доступних інтервалів ${freeSlots}, місць ${freePlaces}, нових подій ${newEvents}.`,
+        `Summary: checked ${okCount}/${dates.length}; ok=${okCount}, errors=${snapshot.failed.length}; open_slots=${freeSlots}, open_spots=${freePlaces}, new_events=${newEvents}.`,
       );
 
       previous = snapshot;
@@ -315,18 +320,18 @@ async function main() {
         const midnight = Date.parse(`${period.date}T00:00:00+03:00`);
         delay = Math.min(delay, Math.max(0, midnight + period.end * 60000 - Date.now()));
       }
-      if (halted) logger.info('monitor', `Наступна перевірка через ${formatDuration(delay)}.`);
+      if (halted) logger.info('monitor', `Next check in ${formatDuration(delay)}.`);
       await wait(delay, controller.signal);
     } while (!controller.signal.aborted);
   } catch (e) {
     if (!controller.signal.aborted) throw e;
   } finally {
     requestState.close();
-    logger.info('app', 'Монітор зупинено.');
+    logger.info('app', 'Monitor stopped.');
   }
 }
 
 main().catch((e) => {
-  console.error(`Критична помилка: ${String(e)}`);
+  console.error(`Fatal error: ${String(e)}`);
   process.exitCode = 1;
 });

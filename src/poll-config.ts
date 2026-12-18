@@ -4,7 +4,7 @@ export function integer(env: NodeJS.ProcessEnv, name: string, fallback: number, 
   const raw = env[name];
   const value = raw === undefined ? fallback : Number(raw);
   if ((raw !== undefined && !/^\d+$/.test(raw.trim())) || !Number.isInteger(value) || value < min || value > max) {
-    throw new Error(`${name}: очікується ціле число ${min}–${max}.`);
+    throw new Error(`${name}: expected an integer between ${min} and ${max}.`);
   }
   return value;
 }

@@ -2,29 +2,23 @@
   'use strict';
 
   const pageBody = document.getElementById('adminPageBody');
-  const drawer = document.getElementById('adminDrawer');
-  const drawerBody = document.getElementById('adminDrawerBody');
-  const openDrawerBtn = document.getElementById('btnAdminDrawer');
-  const closeDrawerBtn = document.getElementById('btnAdminDrawerClose');
+  const tabsBar = document.getElementById('adminTabs');
+  const feedbackBox = document.getElementById('adminFeedback');
   const headerStatus = document.getElementById('adminHeaderStatus');
   const refreshBtn = document.getElementById('btnAdminRefresh');
 
-  const mountEl = pageBody || drawerBody;
-  if (!mountEl) return;
+  if (!pageBody) return;
 
-  const isDrawerMode = Boolean(drawer && drawerBody && !pageBody);
   const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('tirparklari-mock-admin') : null;
+  const tabIds = ['proxy', 'slots', 'validation', 'turnstile', 'faults', 'holds'];
 
   const state = {
     snapshot: null,
+    activeTab: 'proxy',
     selectedDate: '',
     flashSlotMin: 900,
     flashDurationSec: 5,
     flashKalan: 2,
-    advSlotMin: 900,
-    advKalan: 2,
-    advAcik: true,
-    advKapali: false,
     feedback: '',
     feedbackError: false,
     pollTimerId: null,
@@ -49,47 +43,31 @@
     return `${h1}:${m1}\u2013${h2}:${m2}`;
   }
 
-  function isDrawerOpen() {
-    if (!drawer) return false;
-    if (typeof drawer.matches === 'function') {
-      try {
-        if (drawer.matches(':popover-open')) return true;
-      } catch {
-        // Ignore unsupported :popover-open selector
-      }
-    }
-    return drawer.hasAttribute('open');
-  }
+  function selectTab(tabId, opts = {}) {
+    if (!tabIds.includes(tabId)) return;
+    state.activeTab = tabId;
 
-  function openDrawer() {
-    if (!drawer) return;
-    if (typeof drawer.showPopover === 'function') {
-      try {
-        drawer.showPopover();
-      } catch {
-        drawer.setAttribute('open', '');
-      }
-    } else {
-      drawer.setAttribute('open', '');
+    if (tabsBar) {
+      tabsBar.querySelectorAll('[data-admin-tab]').forEach((tab) => {
+        const active = tab.dataset.adminTab === tabId;
+        tab.setAttribute('aria-selected', active ? 'true' : 'false');
+        tab.setAttribute('tabindex', active ? '0' : '-1');
+        tab.toggleAttribute('focusgroupstart', active);
+        if (active) {
+          tab.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+          if (opts.focusTab) tab.focus();
+        }
+      });
     }
-    openDrawerBtn?.setAttribute('aria-expanded', 'true');
-    void fetchAdminState(true);
-    closeDrawerBtn?.focus();
-  }
 
-  function closeDrawer() {
-    if (!drawer || !isDrawerOpen()) return;
-    if (typeof drawer.hidePopover === 'function') {
-      try {
-        drawer.hidePopover();
-      } catch {
-        drawer.removeAttribute('open');
+    pageBody.querySelectorAll('[data-admin-panel]').forEach((panel) => {
+      const active = panel.dataset.adminPanel === tabId;
+      if (active) {
+        panel.removeAttribute('hidden');
+      } else {
+        panel.setAttribute('hidden', 'until-found');
       }
-    } else {
-      drawer.removeAttribute('open');
-    }
-    openDrawerBtn?.setAttribute('aria-expanded', 'false');
-    openDrawerBtn?.focus();
+    });
   }
 
   function notifyBookingPage(type) {
@@ -97,12 +75,6 @@
       channel.postMessage({ type, at: Date.now() });
     }
     window.dispatchEvent(new CustomEvent('mock-admin-changed', { detail: { type } }));
-    if (window.MockRandevu) {
-      if (type === 'config' || type === 'all') {
-        void window.MockRandevu.syncRuntime?.();
-      }
-      void window.MockRandevu.refreshAvailability?.();
-    }
   }
 
   async function apiRequest(url, opts = {}) {
@@ -129,8 +101,7 @@
       const data = await apiRequest('/admin/api/state', { method: 'GET' });
       state.snapshot = data;
       if (!state.selectedDate || !data.dates.includes(state.selectedDate)) {
-        const pageDate = window.MockRandevu?.getSelectedDate?.();
-        state.selectedDate = pageDate && data.dates.includes(pageDate) ? pageDate : data.dates[0] || '';
+        state.selectedDate = data.dates[0] || '';
       }
 
       if (headerStatus) {
@@ -143,7 +114,7 @@
       const userEditing =
         !forceRender &&
         active &&
-        mountEl.contains(active) &&
+        pageBody.contains(active) &&
         active.matches('input, select, textarea');
 
       if (!userEditing) {
@@ -176,11 +147,24 @@
     }
   }
 
-  function buildSlotOptionsHtml(selectedMin) {
+  function buildFlashSlotOptionsHtml(selectedMin, pastCutoffMinutes) {
+    let resolvedSelected = selectedMin;
+    if (resolvedSelected <= pastCutoffMinutes) {
+      for (let min = 0; min < 1440; min += 30) {
+        if (min > pastCutoffMinutes) {
+          resolvedSelected = min;
+          state.flashSlotMin = min;
+          break;
+        }
+      }
+    }
     let html = '';
     for (let min = 0; min < 1440; min += 30) {
-      const selected = min === selectedMin ? ' selected' : '';
-      html += `<option value="${min}"${selected}>${formatMinToRange(min)}</option>`;
+      const isPast = min <= pastCutoffMinutes;
+      const selected = min === resolvedSelected ? ' selected' : '';
+      const disabled = isPast ? ' disabled' : '';
+      const suffix = isPast ? ' (Час минув)' : '';
+      html += `<option value="${min}"${selected}${disabled}>${formatMinToRange(min)}${suffix}</option>`;
     }
     return html;
   }
@@ -214,9 +198,17 @@
   function renderSlotGrid(dayObj) {
     if (!dayObj || !dayObj.availability) return '';
     const slots = dayObj.availability.dilimler || [];
+    const cutoff = typeof dayObj.pastCutoffMinutes === 'number' ? dayObj.pastCutoffMinutes : -1;
     const buttons = slots
       .map((s) => {
         const range = `${s.baslangic}\u2013${s.bitis}`;
+        if (s.baslangicDakika <= cutoff) {
+          return `<button type="button" class="admin-slot-btn is-past" data-slot-min="${s.baslangicDakika}" disabled aria-disabled="true" title="Час цього слота вже минув">
+            <span class="admin-slot-time">${escapeHtml(range)}</span>
+            <span class="admin-slot-val">Час минув</span>
+          </button>`;
+        }
+
         const isUnknown = !(s.kalan > 0 && s.acik && !s.kapali) && !(s.kalan === 0 && !s.acik && !s.kapali);
         let cls = 'admin-slot-btn ';
         if (isUnknown) cls += 'is-unknown';
@@ -232,30 +224,47 @@
 
     return `
       <div class="admin-slot-wrap">
-        <p class="hint">Клік по слоту: <code>0 → 2 → 5 → 0</code>. Shift+клік або ПКМ — миттєво зайняти (<code>0</code>).</p>
+        <p class="hint">Клік по слоту: <code>0 → 2 → 5 → 0</code>. Shift+клік або ПКМ — миттєво зайняти (<code>0</code>). Минулі слоти заблоковані.</p>
         <div class="admin-slot-grid">${buttons}</div>
       </div>
     `;
   }
 
+  function renderFeedback() {
+    if (!feedbackBox) return;
+    if (!state.feedback) {
+      feedbackBox.hidden = true;
+      feedbackBox.className = '';
+      feedbackBox.textContent = '';
+      return;
+    }
+    feedbackBox.hidden = false;
+    feedbackBox.className = state.feedbackError ? 'alert' : 'info-box';
+    feedbackBox.textContent = state.feedback;
+  }
+
+  function setPanelHtml(tabId, html) {
+    const panel = pageBody.querySelector(`[data-admin-panel="${tabId}"]`);
+    if (panel) panel.innerHTML = html;
+  }
+
   function render() {
+    renderFeedback();
     const snap = state.snapshot;
     if (!snap) {
-      mountEl.innerHTML = state.feedback
-        ? `<div class="alert" role="alert">${escapeHtml(state.feedback)}</div>`
-        : '<p class="slot-durum">Завантаження...</p>';
+      setPanelHtml(
+        state.activeTab,
+        '<div class="card"><p class="slot-durum">Завантаження...</p></div>',
+      );
+      selectTab(state.activeTab);
       return;
     }
 
     const cfg = snap.config;
     const ts = snap.turnstile;
     const px = snap.proxy;
-    const editMode = Boolean(window.MockRandevu?.getEditMode?.());
     const selectedDay = snap.days.find((d) => d.date === state.selectedDate) || snap.days[0];
-
-    const feedbackHtml = state.feedback
-      ? `<div class="${state.feedbackError ? 'alert' : 'info-box'}" role="status">${escapeHtml(state.feedback)}</div>`
-      : '';
+    const cutoff = typeof selectedDay?.pastCutoffMinutes === 'number' ? selectedDay.pastCutoffMinutes : -1;
 
     const dayOptions = snap.days
       .map(
@@ -329,181 +338,220 @@
       )
       .join('');
 
-    mountEl.innerHTML = `
-      ${feedbackHtml}
-      <div class="admin-grid ${isDrawerMode ? 'is-drawer' : ''}">
-        <section class="card admin-section">
-          <h3 class="card-title">1. Джерело даних і Proxy</h3>
-          <div class="radio-row">
-            <label class="radio-card">
-              <input type="radio" name="adminDataSource" value="mock"${cfg.dataSource === 'mock' ? ' checked' : ''}>
-              <span>Mock-дані</span>
-            </label>
-            <label class="radio-card">
-              <input type="radio" name="adminDataSource" value="proxy"${cfg.dataSource === 'proxy' ? ' checked' : ''}>
-              <span>Реальні дані (Proxy)</span>
-            </label>
-          </div>
-          <div class="admin-inline-row">
-            <label for="admProxyInterval">Інтервал Proxy (10–300 с)</label>
-            <input id="admProxyInterval" type="number" min="10" max="300" value="${cfg.proxyIntervalSec}">
-            <button type="button" class="btn-secondary" data-action="save-proxy-interval">Зберегти</button>
-          </div>
-          <p class="hint">
-            Останній запит: <strong>${escapeHtml(px.lastFetchAt || '—')}</strong>
-            ${px.lastStatus !== null ? `· HTTP ${px.lastStatus}` : ''}
-            ${px.lastError ? `· <span class="text-danger">${escapeHtml(px.lastError)}</span>` : ''}
-          </p>
-          <div class="admin-actions-row">
-            <button type="button" class="btn-primary" data-action="proxy-snapshot">Зробити знімок реальних даних у Mock</button>
-          </div>
-        </section>
+    setPanelHtml(
+      'proxy',
+      `<section class="card admin-section">
+        <h2 class="card-title">1. Джерело даних і Proxy</h2>
+        <div class="radio-row">
+          <label class="radio-card">
+            <input type="radio" name="adminDataSource" value="mock"${cfg.dataSource === 'mock' ? ' checked' : ''}>
+            <span>Mock-дані</span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="adminDataSource" value="proxy"${cfg.dataSource === 'proxy' ? ' checked' : ''}>
+            <span>Реальні дані (Proxy)</span>
+          </label>
+        </div>
+        <div class="admin-inline-row">
+          <label for="admProxyInterval">Інтервал Proxy (10–300 с)</label>
+          <input id="admProxyInterval" type="number" min="10" max="300" value="${cfg.proxyIntervalSec}">
+          <button type="button" class="btn-secondary" data-action="save-proxy-interval">Зберегти</button>
+        </div>
+        <p class="hint">
+          Останній запит: <strong>${escapeHtml(px.lastFetchAt || '—')}</strong>
+          ${px.lastStatus !== null ? `· HTTP ${px.lastStatus}` : ''}
+          ${px.lastError ? `· <span class="text-danger">${escapeHtml(px.lastError)}</span>` : ''}
+        </p>
+        <div class="admin-actions-row">
+          <button type="button" class="btn-primary" data-action="proxy-snapshot">Зробити знімок реальних даних у Mock</button>
+        </div>
+      </section>`,
+    );
 
-        <section class="card admin-section">
-          <h3 class="card-title">2. Керування днями та слотами</h3>
-          ${
-            isDrawerMode
-              ? `<label class="checkbox-inline admin-edit-toggle">
-                  <input type="checkbox" id="admEditModeToggle"${editMode ? ' checked' : ''}>
-                  <span>Режим редагування слотів кліком на сторінці</span>
-                </label>`
-              : ''
-          }
-          <div class="admin-inline-row">
-            <label for="admDaysCount">Днів у вікні</label>
-            <input id="admDaysCount" type="number" min="1" max="14" value="${cfg.daysCount}">
-            <button type="button" class="btn-secondary" data-action="save-days-count">Оновити</button>
-          </div>
-          <div class="form-group">
-            <label for="admDaySelect">Обраний день</label>
-            <select id="admDaySelect" class="randevu-select">${dayOptions}</select>
-          </div>
-          <div class="admin-actions-row">
-            <button type="button" class="btn-secondary" data-preset="fill_all">Зайняти весь день (0)</button>
-            <button type="button" class="btn-secondary" data-preset="random_open">Відкрити 3 випадкові</button>
-            <button type="button" class="btn-secondary" data-preset="reset">Скинути день</button>
-          </div>
+    setPanelHtml(
+      'slots',
+      `<section class="card admin-section">
+        <h2 class="card-title">2. Керування днями та слотами</h2>
+        <div class="form-group">
+          <label for="admDaySelect">Обраний день (вікно 4 дні за турецьким часом)</label>
+          <select id="admDaySelect" class="randevu-select">${dayOptions}</select>
+        </div>
+        <div class="admin-actions-row">
+          <button type="button" class="btn-secondary" data-preset="fill_all">Зайняти весь день (0)</button>
+          <button type="button" class="btn-secondary" data-preset="random_open">Відкрити 3 випадкові</button>
+          <button type="button" class="btn-secondary" data-preset="reset">Скинути день</button>
+        </div>
 
-          <fieldset class="admin-subbox">
-            <legend>Спалах слота на N секунд</legend>
-            <div class="admin-flash-row">
-              <select id="admFlashSlot" class="randevu-select" aria-label="Слот для спалаху">${buildSlotOptionsHtml(state.flashSlotMin)}</select>
-              <input id="admFlashSec" type="number" min="1" max="600" value="${state.flashDurationSec}" aria-label="Тривалість в секундах" title="Тривалість (с)">
-              <input id="admFlashKalan" type="number" min="1" max="10" value="${state.flashKalan}" aria-label="Кількість місць" title="Місць">
+        <fieldset class="admin-subbox">
+          <legend>Спалах слота на N секунд</legend>
+          <div class="admin-flash-grid">
+            <div class="form-group">
+              <label for="admFlashSlot">Час / інтервал</label>
+              <select id="admFlashSlot" class="randevu-select">${buildFlashSlotOptionsHtml(state.flashSlotMin, cutoff)}</select>
+            </div>
+            <div class="form-group">
+              <label for="admFlashSec">Тривалість (с)</label>
+              <input id="admFlashSec" type="number" min="1" max="600" value="${state.flashDurationSec}">
+            </div>
+            <div class="form-group">
+              <label for="admFlashKalan">Кількість місць</label>
+              <input id="admFlashKalan" type="number" min="1" max="10" value="${state.flashKalan}">
+            </div>
+            <div class="admin-flash-submit">
               <button type="button" class="btn-primary" data-action="flash-slot">Спалах</button>
             </div>
-            ${flashesHtml}
-          </fieldset>
+          </div>
+          ${flashesHtml}
+        </fieldset>
 
-          <details class="admin-details">
-            <summary>Точне редагування слота (включно з UNKNOWN)</summary>
-            <div class="admin-adv-slot">
-              <select id="admAdvSlot" class="randevu-select" aria-label="Слот">${buildSlotOptionsHtml(state.advSlotMin)}</select>
-              <input id="admAdvKalan" type="number" min="0" max="50" value="${state.advKalan}" aria-label="Місць (kalan)">
-              <label class="checkbox-inline"><input id="admAdvAcik" type="checkbox"${state.advAcik ? ' checked' : ''}><span>acik</span></label>
-              <label class="checkbox-inline"><input id="admAdvKapali" type="checkbox"${state.advKapali ? ' checked' : ''}><span>kapali</span></label>
-              <button type="button" class="btn-secondary" data-action="apply-adv-slot">Застосувати</button>
-            </div>
-          </details>
+        ${renderSlotGrid(selectedDay)}
+      </section>`,
+    );
 
-          ${!isDrawerMode ? renderSlotGrid(selectedDay) : ''}
-        </section>
+    setPanelHtml(
+      'validation',
+      `<section class="card admin-section">
+        <h2 class="card-title">3. Валідація, утримання та OTP</h2>
+        <div class="radio-row">
+          <label class="radio-card">
+            <input type="radio" name="adminValidation" value="strict"${cfg.validationEnabled ? ' checked' : ''}>
+            <span>Валідація: Увімкнено</span>
+          </label>
+          <label class="radio-card">
+            <input type="radio" name="adminValidation" value="relaxed"${!cfg.validationEnabled ? ' checked' : ''}>
+            <span>Спрощено (без перевірок)</span>
+          </label>
+        </div>
+        <div class="admin-inline-row">
+          <label for="admHoldSeconds">Утримання (сек)</label>
+          <input id="admHoldSeconds" type="number" min="5" max="86400" value="${cfg.holdSeconds}">
+          <button type="button" class="btn-secondary" data-action="save-hold-seconds">Зберегти</button>
+        </div>
+        <div class="admin-inline-row">
+          <label for="admOtpMode">OTP режим</label>
+          <select id="admOtpMode" class="randevu-select">
+            <option value="fixed"${cfg.otpMode === 'fixed' ? ' selected' : ''}>Фіксований</option>
+            <option value="random"${cfg.otpMode === 'random' ? ' selected' : ''}>Випадковий (6 цифр)</option>
+          </select>
+          <input id="admFixedOtp" type="text" maxlength="8" value="${escapeHtml(cfg.fixedOtp)}" aria-label="Фіксований OTP">
+          <button type="button" class="btn-secondary" data-action="save-otp-settings">Зберегти</button>
+        </div>
+      </section>`,
+    );
 
-        <section class="card admin-section">
-          <h3 class="card-title">3. Валідація, утримання та OTP</h3>
-          <div class="radio-row">
-            <label class="radio-card">
-              <input type="radio" name="adminValidation" value="strict"${cfg.validationEnabled ? ' checked' : ''}>
-              <span>Валідація: Увімкнено</span>
-            </label>
-            <label class="radio-card">
-              <input type="radio" name="adminValidation" value="relaxed"${!cfg.validationEnabled ? ' checked' : ''}>
-              <span>Спрощено (без перевірок)</span>
-            </label>
-          </div>
-          <div class="admin-inline-row">
-            <label for="admHoldSeconds">Утримання (сек)</label>
-            <input id="admHoldSeconds" type="number" min="5" max="86400" value="${cfg.holdSeconds}">
-            <button type="button" class="btn-secondary" data-action="save-hold-seconds">Зберегти</button>
-          </div>
-          <div class="admin-inline-row">
-            <label for="admOtpMode">OTP режим</label>
-            <select id="admOtpMode" class="randevu-select">
-              <option value="fixed"${cfg.otpMode === 'fixed' ? ' selected' : ''}>Фіксований</option>
-              <option value="random"${cfg.otpMode === 'random' ? ' selected' : ''}>Випадковий (6 цифр)</option>
-            </select>
-            <input id="admFixedOtp" type="text" maxlength="8" value="${escapeHtml(cfg.fixedOtp)}" aria-label="Фіксований OTP">
-            <button type="button" class="btn-secondary" data-action="save-otp-settings">Зберегти</button>
-          </div>
-        </section>
+    setPanelHtml(
+      'turnstile',
+      `<section class="card admin-section">
+        <h2 class="card-title">4. Cloudflare Turnstile</h2>
+        <div class="form-group">
+          <label for="admTurnstileMode">Режим Turnstile</label>
+          <select id="admTurnstileMode" class="randevu-select">${turnstileModes}</select>
+        </div>
+        <p class="hint">
+          Site Key: <code>${escapeHtml(ts.siteKey || '—')}</code>
+          ${cfg.turnstileMode === 'custom' && !ts.customKeysConfigured ? ' · <span class="text-danger">Не задано TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY у .env</span>' : ''}
+        </p>
+        ${renderTurnstileLastVerify(snap.lastSiteverify)}
+      </section>`,
+    );
 
-        <section class="card admin-section">
-          <h3 class="card-title">4. Cloudflare Turnstile</h3>
-          <div class="form-group">
-            <label for="admTurnstileMode">Режим Turnstile</label>
-            <select id="admTurnstileMode" class="randevu-select">${turnstileModes}</select>
-          </div>
-          <p class="hint">
-            Site Key: <code>${escapeHtml(ts.siteKey || '—')}</code>
-            ${cfg.turnstileMode === 'custom' && !ts.customKeysConfigured ? ' · <span class="text-danger">Не задано TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY у .env</span>' : ''}
-          </p>
-          ${renderTurnstileLastVerify(snap.lastSiteverify)}
-        </section>
+    setPanelHtml(
+      'faults',
+      `<section class="card admin-section">
+        <h2 class="card-title">5. Симулятор збоїв (Fault Injection)</h2>
+        <div class="form-group">
+          <label for="admFaultMode">Режим відповідей Availability API</label>
+          <select id="admFaultMode" class="randevu-select">${faultModes}</select>
+        </div>
+        <div class="admin-inline-row">
+          <label for="admFaultDelay">Затримка (мс)</label>
+          <input id="admFaultDelay" type="number" min="0" max="30000" value="${cfg.faultDelayMs}">
+          <button type="button" class="btn-secondary" data-action="save-fault">Застосувати</button>
+        </div>
+      </section>`,
+    );
 
-        <section class="card admin-section">
-          <h3 class="card-title">5. Симулятор збоїв (Fault Injection)</h3>
-          <div class="form-group">
-            <label for="admFaultMode">Режим відповідей Availability API</label>
-            <select id="admFaultMode" class="randevu-select">${faultModes}</select>
-          </div>
-          <div class="admin-inline-row">
-            <label for="admFaultDelay">Затримка (мс)</label>
-            <input id="admFaultDelay" type="number" min="0" max="30000" value="${cfg.faultDelayMs}">
-            <button type="button" class="btn-secondary" data-action="save-fault">Застосувати</button>
-          </div>
-        </section>
+    setPanelHtml(
+      'holds',
+      `<section class="card admin-section">
+        <h2 class="card-title">6. Активні утримання (Hold) та бронювання</h2>
+        <div class="table-wrapper admin-holds-table" tabindex="0" role="region" aria-label="Активні утримання">
+          <table>
+            <thead>
+              <tr>
+                <th>Дата / Слот</th>
+                <th>Тягач</th>
+                <th>OTP-код</th>
+                <th>Залишок</th>
+                <th>Дія</th>
+              </tr>
+            </thead>
+            <tbody>${holdsRows}</tbody>
+          </table>
+        </div>
 
-        <section class="card admin-section admin-section-wide">
-          <h3 class="card-title">6. Активні утримання (Hold) та бронювання</h3>
-          <div class="table-wrapper admin-holds-table" tabindex="0" role="region" aria-label="Активні утримання">
-            <table>
-              <thead>
-                <tr>
-                  <th>Дата / Слот</th>
-                  <th>Тягач</th>
-                  <th>OTP-код</th>
-                  <th>Залишок</th>
-                  <th>Дія</th>
-                </tr>
-              </thead>
-              <tbody>${holdsRows}</tbody>
-            </table>
-          </div>
+        <div class="admin-bookings-head">
+          <h3>Підтверджені бронювання (${snap.bookings.length})</h3>
+          <button type="button" class="btn-mini btn-danger" data-action="clear-bookings">Очистити</button>
+        </div>
+        <div class="table-wrapper admin-bookings-table" tabindex="0" role="region" aria-label="Підтверджені бронювання">
+          <table>
+            <thead>
+              <tr>
+                <th>Номер</th>
+                <th>Дата / Слот</th>
+                <th>Тягач / Причеп</th>
+                <th>Телефон</th>
+              </tr>
+            </thead>
+            <tbody>${bookingsRows}</tbody>
+          </table>
+        </div>
+      </section>`,
+    );
 
-          <div class="admin-bookings-head">
-            <h4>Підтверджені бронювання (${snap.bookings.length})</h4>
-            <button type="button" class="btn-mini btn-danger" data-action="clear-bookings">Очистити</button>
-          </div>
-          <div class="table-wrapper admin-bookings-table" tabindex="0" role="region" aria-label="Підтверджені бронювання">
-            <table>
-              <thead>
-                <tr>
-                  <th>Номер</th>
-                  <th>Дата / Слот</th>
-                  <th>Тягач / Причеп</th>
-                  <th>Телефон</th>
-                </tr>
-              </thead>
-              <tbody>${bookingsRows}</tbody>
-            </table>
-          </div>
-        </section>
-      </div>
-    `;
+    selectTab(state.activeTab);
   }
 
-  // Event delegation inside mountEl
-  mountEl.addEventListener('change', (e) => {
+  // Tab navigation (click + keyboard fallback + Find-in-page beforematch)
+  tabsBar?.addEventListener('click', (e) => {
+    const target = e.target;
+    if (!(target instanceof HTMLElement)) return;
+    const tab = target.closest('[data-admin-tab]');
+    if (tab instanceof HTMLElement && tab.dataset.adminTab) {
+      selectTab(tab.dataset.adminTab);
+    }
+  });
+
+  tabsBar?.addEventListener('keydown', (e) => {
+    const target = e.target;
+    if (!(target instanceof HTMLElement)) return;
+    const current = target.closest('[data-admin-tab]');
+    if (!(current instanceof HTMLElement) || !current.dataset.adminTab) return;
+    const idx = tabIds.indexOf(current.dataset.adminTab);
+    if (idx === -1) return;
+
+    let nextIdx = -1;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tabIds.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tabIds.length) % tabIds.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = tabIds.length - 1;
+
+    if (nextIdx !== -1) {
+      e.preventDefault();
+      selectTab(tabIds[nextIdx], { focusTab: true });
+    }
+  });
+
+  pageBody.querySelectorAll('[data-admin-panel]').forEach((panel) => {
+    panel.addEventListener('beforematch', () => {
+      const id = panel.getAttribute('data-admin-panel');
+      if (id) selectTab(id);
+    });
+  });
+
+  // Event delegation inside pageBody
+  pageBody.addEventListener('change', (e) => {
     const target = e.target;
     if (!(target instanceof HTMLElement)) return;
 
@@ -531,12 +579,6 @@
       return;
     }
 
-    if (target.id === 'admEditModeToggle') {
-      const checked = target.checked;
-      window.MockRandevu?.setEditMode?.(checked);
-      return;
-    }
-
     if (target.id === 'admDaySelect') {
       state.selectedDate = target.value;
       render();
@@ -557,7 +599,7 @@
 
     if (target.id === 'admFaultMode') {
       const faultMode = target.value;
-      const delayInput = mountEl.querySelector('#admFaultDelay');
+      const delayInput = pageBody.querySelector('#admFaultDelay');
       const faultDelayMs = delayInput ? Number(delayInput.value) : 0;
       void runAction(async () => {
         await apiRequest('/admin/api/config', {
@@ -569,12 +611,13 @@
     }
   });
 
-  mountEl.addEventListener('click', (e) => {
+  pageBody.addEventListener('click', (e) => {
     const target = e.target;
     if (!(target instanceof HTMLElement)) return;
 
     const slotBtn = target.closest('[data-slot-min]');
-    if (slotBtn instanceof HTMLElement) {
+    if (slotBtn instanceof HTMLButtonElement) {
+      if (slotBtn.disabled || slotBtn.classList.contains('is-past')) return;
       const min = Number(slotBtn.dataset.slotMin);
       const dayObj = state.snapshot?.days.find((d) => d.date === state.selectedDate);
       const current = dayObj?.availability?.dilimler?.find((s) => s.baslangicDakika === min);
@@ -624,7 +667,7 @@
     const action = actionEl.dataset.action;
 
     if (action === 'save-proxy-interval') {
-      const sec = Number(mountEl.querySelector('#admProxyInterval')?.value);
+      const sec = Number(pageBody.querySelector('#admProxyInterval')?.value);
       void runAction(async () => {
         await apiRequest('/admin/api/config', {
           method: 'PATCH',
@@ -640,19 +683,10 @@
         });
         return `Знімок збережено у Mock (${res.updatedDates.length} дн.)`;
       }, 'slots');
-    } else if (action === 'save-days-count') {
-      const daysCount = Number(mountEl.querySelector('#admDaysCount')?.value);
-      void runAction(async () => {
-        await apiRequest('/admin/api/config', {
-          method: 'PATCH',
-          body: JSON.stringify({ daysCount }),
-        });
-        return `Кількість днів: ${daysCount}`;
-      }, 'all');
     } else if (action === 'flash-slot') {
-      const dakika = Number(mountEl.querySelector('#admFlashSlot')?.value);
-      const durationSec = Number(mountEl.querySelector('#admFlashSec')?.value);
-      const kalan = Number(mountEl.querySelector('#admFlashKalan')?.value);
+      const dakika = Number(pageBody.querySelector('#admFlashSlot')?.value);
+      const durationSec = Number(pageBody.querySelector('#admFlashSec')?.value);
+      const kalan = Number(pageBody.querySelector('#admFlashKalan')?.value);
       state.flashSlotMin = dakika;
       state.flashDurationSec = durationSec;
       state.flashKalan = kalan;
@@ -669,24 +703,8 @@
         });
         return `Спалах ${formatMinToRange(dakika)} (${kalan} м.) на ${durationSec} с`;
       }, 'slots');
-    } else if (action === 'apply-adv-slot') {
-      const dakika = Number(mountEl.querySelector('#admAdvSlot')?.value);
-      const kalan = Number(mountEl.querySelector('#admAdvKalan')?.value);
-      const acik = Boolean(mountEl.querySelector('#admAdvAcik')?.checked);
-      const kapali = Boolean(mountEl.querySelector('#admAdvKapali')?.checked);
-      state.advSlotMin = dakika;
-      state.advKalan = kalan;
-      state.advAcik = acik;
-      state.advKapali = kapali;
-      void runAction(async () => {
-        await apiRequest('/admin/api/slot', {
-          method: 'POST',
-          body: JSON.stringify({ date: state.selectedDate, baslangicDakika: dakika, kalan, acik, kapali }),
-        });
-        return `Слот ${formatMinToRange(dakika)} оновлено`;
-      }, 'slots');
     } else if (action === 'save-hold-seconds') {
-      const holdSeconds = Number(mountEl.querySelector('#admHoldSeconds')?.value);
+      const holdSeconds = Number(pageBody.querySelector('#admHoldSeconds')?.value);
       void runAction(async () => {
         await apiRequest('/admin/api/config', {
           method: 'PATCH',
@@ -695,8 +713,8 @@
         return `Час утримання: ${holdSeconds} с`;
       }, 'config');
     } else if (action === 'save-otp-settings') {
-      const otpMode = mountEl.querySelector('#admOtpMode')?.value;
-      const fixedOtp = mountEl.querySelector('#admFixedOtp')?.value;
+      const otpMode = pageBody.querySelector('#admOtpMode')?.value;
+      const fixedOtp = pageBody.querySelector('#admFixedOtp')?.value;
       void runAction(async () => {
         await apiRequest('/admin/api/config', {
           method: 'PATCH',
@@ -705,8 +723,8 @@
         return `OTP налаштування оновлено (${otpMode})`;
       }, 'config');
     } else if (action === 'save-fault') {
-      const faultMode = mountEl.querySelector('#admFaultMode')?.value;
-      const faultDelayMs = Number(mountEl.querySelector('#admFaultDelay')?.value);
+      const faultMode = pageBody.querySelector('#admFaultMode')?.value;
+      const faultDelayMs = Number(pageBody.querySelector('#admFaultDelay')?.value);
       void runAction(async () => {
         await apiRequest('/admin/api/config', {
           method: 'PATCH',
@@ -722,11 +740,12 @@
     }
   });
 
-  mountEl.addEventListener('contextmenu', (e) => {
+  pageBody.addEventListener('contextmenu', (e) => {
     const target = e.target;
     if (!(target instanceof HTMLElement)) return;
     const slotBtn = target.closest('[data-slot-min]');
-    if (!(slotBtn instanceof HTMLElement)) return;
+    if (!(slotBtn instanceof HTMLButtonElement)) return;
+    if (slotBtn.disabled || slotBtn.classList.contains('is-past')) return;
     e.preventDefault();
     const min = Number(slotBtn.dataset.slotMin);
     void runAction(async () => {
@@ -738,37 +757,17 @@
     }, 'slots');
   });
 
-  // Drawer wiring
-  if (isDrawerMode) {
-    openDrawerBtn?.addEventListener('click', () => {
-      if (isDrawerOpen()) closeDrawer();
-      else openDrawer();
-    });
-    closeDrawerBtn?.addEventListener('click', closeDrawer);
-    document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && isDrawerOpen()) {
-        e.preventDefault();
-        closeDrawer();
-      }
-    });
-  } else {
-    void fetchAdminState(true);
-  }
-
+  void fetchAdminState(true);
   refreshBtn?.addEventListener('click', () => void fetchAdminState(true));
 
   if (channel) {
     channel.addEventListener('message', () => {
-      if (!isDrawerMode || isDrawerOpen()) {
-        void fetchAdminState(false);
-      }
+      void fetchAdminState(false);
     });
   }
 
   state.pollTimerId = setInterval(() => {
     if (document.visibilityState !== 'visible') return;
-    if (!isDrawerMode || isDrawerOpen()) {
-      void fetchAdminState(false);
-    }
+    void fetchAdminState(false);
   }, 2000);
 })();

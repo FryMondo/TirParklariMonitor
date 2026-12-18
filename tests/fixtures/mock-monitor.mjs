@@ -8,7 +8,7 @@ globalThis.Date = class extends RealDate {
 };
 let requests=0;
 globalThis.fetch = async (_url, options) => {
-  if (!_url.endsWith('gun=2026-11-04')) throw new Error('Неочікувана дата запиту');
+  if (!_url.endsWith('gun=2026-11-04')) throw new Error('Unexpected request date');
   requests++;
   if (requests===3) { process.emit('SIGINT'); throw new DOMException('Aborted','AbortError'); }
   if (options.signal.aborted) throw new DOMException('Aborted','AbortError');

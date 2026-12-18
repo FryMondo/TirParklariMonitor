@@ -17,7 +17,7 @@ it('запускає цикл із mock API, показує збільшення
       let out=''; child.stdout.on('data',chunk=>out+=chunk); child.stderr.on('data',chunk=>out+=chunk);
       child.on('error',reject); child.on('close',code=>resolveResult({out,code}));
     });
-    expect(result.code).toBe(0); expect(result.out).toContain('17:00–17:30'); expect(result.out).toContain('ДОДАТКОВІ МІСЦЯ'); expect(result.out).toContain('Моніторинг зупинено');
+    expect(result.code).toBe(0); expect(result.out).toContain('17:00-17:30'); expect(result.out).toContain('ADDITIONAL SPOTS AVAILABLE'); expect(result.out).toContain('Monitoring stopped');
     const history=await readFile(join(dir,'data/available_slots.txt'),'utf8');
     expect(history.match(/AVAILABLE_NEW/g)).toHaveLength(1); expect(history.match(/AVAILABLE_INCREASE/g)).toHaveLength(1);
     expect(JSON.parse(await readFile(join(dir,'data/state.json'),'utf8')).slots['hamzabeyli|2026-11-04|17:00|17:30'].count).toBe(4);
@@ -41,10 +41,10 @@ it('показує помилку сертифіката відразу і не 
       let out=''; child.stdout.on('data',chunk=>out+=chunk); child.stderr.on('data',chunk=>out+=chunk);
       child.on('error',reject); child.on('close',code=>done({out,code}));
     });
-    expect(result.code).toBe(1); expect(result.out).toContain('Перевіряємо доступність');
-    expect(result.out).toContain('UNABLE_TO_VERIFY_LEAF_SIGNATURE'); expect(result.out).toContain('перевірка неповна');
+    expect(result.code).toBe(1); expect(result.out).toContain('Checking Hamzabeyli availability');
+    expect(result.out).toContain('UNABLE_TO_VERIFY_LEAF_SIGNATURE'); expect(result.out).toContain('check is incomplete');
     const log=await readFile(join(dir,'logs/monitor.log'),'utf8');
-    expect(log).not.toContain('повтор 1/2'); expect(log).not.toContain('Неочікуваний повторний запит');
+    expect(log).not.toContain('повтор 1/2'); expect(log).not.toContain('Unexpected retry');
   } finally { await rm(dir,{recursive:true,force:true}); }
 },10000);
 
@@ -58,14 +58,14 @@ it('інтерактивно перевіряє дату й моніторить
       let out='', step=0;
       child.stdout.on('data',chunk=>{
         out+=chunk;
-        if(step===0 && out.includes('Введіть дату')) { step=1; child.stdin.write('08.11.2026\n'); }
-        else if(step===1 && out.includes('Дата поза доступним діапазоном')) { step=2; child.stdin.write('04.11.2026\n'); }
-        else if(step===2 && out.includes('Введіть період')) { step=3; child.stdin.write('17:01-17:02\n'); }
+        if(step===0 && out.includes('Enter date')) { step=1; child.stdin.write('08.11.2026\n'); }
+        else if(step===1 && out.includes('Date is outside the available window')) { step=2; child.stdin.write('04.11.2026\n'); }
+        else if(step===2 && out.includes('Enter period')) { step=3; child.stdin.write('17:01-17:02\n'); }
       });
       child.stderr.on('data',chunk=>out+=chunk); child.on('error',reject); child.on('close',code=>resolveResult({out,code}));
     });
-    expect(result.code).toBe(0); expect(result.out).toContain('Дата поза доступним діапазоном');
-    expect(result.out).toContain('Моніторинг: 04.11.2026, 17:01–17:02'); expect(result.out).toContain('17:00–17:30'); expect(result.out).toContain('ДОДАТКОВІ МІСЦЯ');
+    expect(result.code).toBe(0); expect(result.out).toContain('Date is outside the available window');
+    expect(result.out).toContain('Monitoring: 04.11.2026, 17:01-17:02'); expect(result.out).toContain('17:00-17:30'); expect(result.out).toContain('ADDITIONAL SPOTS AVAILABLE');
   } finally { await rm(dir,{recursive:true,force:true}); }
 },15000);
 
@@ -78,10 +78,10 @@ it('пояснює проблему з .env, не розкриваючи вмі�
       let out='';child.stdout.on('data',data=>out+=data);child.stderr.on('data',data=>out+=data);
       child.on('error',reject);child.on('close',code=>done({out,code}));
     });
-    const absent=await run();expect(absent.code).toBe(1);expect(absent.out).toContain('не знайдено');
+    const absent=await run();expect(absent.code).toBe(1);expect(absent.out).toContain('not found');
     await writeFile(join(dir,'.env'),'123456:TEST_SECRET\n');
-    const bare=await run();expect(bare.out).toContain('немає непорожнього TELEGRAM_BOT_TOKEN');expect(bare.out).not.toContain('TEST_SECRET');
+    const bare=await run();expect(bare.out).toContain('No non-empty TELEGRAM_BOT_TOKEN');expect(bare.out).not.toContain('TEST_SECRET');
     await writeFile(join(dir,'.env'),'TELEGRAM_BOT_TOKEN=123456:TEST_SECRET\n');
-    const overridden=await run();expect(overridden.out).toContain('перекриває порожня змінна середовища');expect(overridden.out).not.toContain('TEST_SECRET');
+    const overridden=await run();expect(overridden.out).toContain('overridden by an empty environment variable');expect(overridden.out).not.toContain('TEST_SECRET');
   } finally {await rm(dir,{recursive:true,force:true});}
 },15000);

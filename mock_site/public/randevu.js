@@ -37,18 +37,13 @@
   const ipucuMrn = document.getElementById('ipucuMrn');
   const inKategori = document.getElementById('inKategori');
   const inUyruk = document.getElementById('inUyruk');
-  const countrySearch = document.getElementById('countrySearch');
   const inCountry = document.getElementById('inCountry');
   const inPhone = document.getElementById('inPhone');
-  const kanalWhatsApp = document.getElementById('kanalWhatsApp');
-  const kanalSms = document.getElementById('kanalSms');
   const inUyari = document.getElementById('inUyari');
   const turnstileBox = document.getElementById('turnstile');
   const turnstileNote = document.getElementById('turnstileNote');
   const formHata = document.getElementById('formHata');
-  const editModeBanner = document.getElementById('editModeBanner');
   const mockStatusBadges = document.getElementById('mockStatusBadges');
-  const adminDrawer = document.getElementById('adminDrawer');
 
   const kapiOnay = document.getElementById('kapiOnay');
   const kapiOnayZaman = document.getElementById('kapiOnayZaman');
@@ -73,14 +68,6 @@
   const btnKopyala = document.getElementById('btnKopyala');
   const btnYazdir = document.querySelector('[data-yazdir]');
 
-  const allCountryOptions = inCountry
-    ? Array.from(inCountry.options).map((o) => ({
-        value: o.value,
-        text: o.textContent || '',
-        dial: o.dataset.dial || '',
-      }))
-    : [];
-
   const durum = {
     gun: '',
     etiket: '',
@@ -100,7 +87,6 @@
     dataSource: app.dataset.dataSource || 'mock',
     turnstileMode: app.dataset.turnstileMode || 'off',
     turnstileSiteKey: app.dataset.turnstileSitekey || '',
-    editMode: false,
     turnstileWidgetId: null,
     turnstileScriptPromise: null,
   };
@@ -168,23 +154,10 @@
     if (!durum.validationEnabled) {
       badges.push('<span class="status-pill is-warn">Спрощена валідація</span>');
     }
-    if (durum.editMode) {
-      badges.push('<span class="status-pill is-edit">Редагування слотів</span>');
-    }
     if (durum.turnstileMode !== 'off') {
       badges.push(`<span class="status-pill">Turnstile: ${durum.turnstileMode}</span>`);
     }
     mockStatusBadges.innerHTML = badges.join('');
-  }
-
-  function isAdminDrawerOpen() {
-    if (!adminDrawer) return false;
-    try {
-      if (adminDrawer.matches(':popover-open')) return true;
-    } catch {
-      // ignore
-    }
-    return adminDrawer.hasAttribute('open');
   }
 
   function renderTurnstileStub() {
@@ -382,7 +355,7 @@
 
         if (!available) {
           btn.classList.add('slot-dolu');
-          if (!durum.editMode) btn.disabled = true;
+          btn.disabled = true;
         } else if (s.kapasite > 0 && s.kalan * 3 <= s.kapasite) {
           btn.classList.add('slot-az');
         } else {
@@ -399,12 +372,7 @@
         spanYer.textContent = available ? `${s.kalan} місць` : 'Зайнято';
 
         btn.append(spanSaat, spanYer);
-        btn.addEventListener('click', (event) => {
-          if (durum.editMode) {
-            const nextKalan = event.shiftKey ? 0 : s.kalan === 0 ? 2 : s.kalan <= 2 ? 5 : 0;
-            void editSlotFromGrid(s.baslangicDakika, nextKalan);
-            return;
-          }
+        btn.addEventListener('click', () => {
           if (btn.disabled) return;
           slotIzgara.querySelectorAll('.slot[aria-pressed="true"]').forEach((other) => {
             other.setAttribute('aria-pressed', 'false');
@@ -414,12 +382,6 @@
           durum.secilenSaat = saat;
           updateSummary();
           showAlert(slotUyari, '');
-        });
-
-        btn.addEventListener('contextmenu', (event) => {
-          if (!durum.editMode) return;
-          event.preventDefault();
-          void editSlotFromGrid(s.baslangicDakika, 0);
         });
 
         grid.appendChild(btn);
@@ -443,32 +405,6 @@
     }
   }
 
-  async function editSlotFromGrid(baslangicDakika, nextKalan) {
-    if (!durum.gun) return;
-    try {
-      const res = await fetch('/admin/api/slot', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
-        body: JSON.stringify({
-          date: durum.gun,
-          baslangicDakika,
-          kalan: nextKalan,
-          acik: nextKalan > 0,
-          kapali: false,
-        }),
-      });
-      const json = await res.json();
-      if (!res.ok || !json.ok) {
-        showAlert(slotUyari, json.ayrinti || 'Не вдалося оновити слот.');
-        return;
-      }
-      if (json.availability) renderSlots(json.availability);
-      adminChannel?.postMessage({ type: 'slots', at: Date.now() });
-    } catch {
-      showAlert(slotUyari, 'Помилка мережі під час редагування слота.');
-    }
-  }
-
   async function loadAvailability(gun) {
     if (!gun) return;
     const reqId = ++durum.istek;
@@ -479,10 +415,6 @@
         cache: 'no-store',
       });
       if (res.status === 429) {
-        if (isAdminDrawerOpen() || durum.editMode) {
-          showAlert(slotUyari, 'HTTP 429 — Rate Limit (активна симуляція збоїв або перевантаження).');
-          return;
-        }
         window.location.assign(yogunUrl);
         return;
       }
@@ -539,38 +471,6 @@
     mrnEtiket.hidden = isKarne;
     karneEtiket.hidden = !isKarne;
     ipucuMrn.hidden = isKarne;
-  }
-
-  function syncSmsAvailability() {
-    const opt = inCountry.options[inCountry.selectedIndex];
-    const dial = opt?.dataset.dial || '';
-    const smsAllowed = dial === '90';
-    kanalSms.disabled = !smsAllowed;
-    if (!smsAllowed && kanalSms.checked) {
-      kanalWhatsApp.checked = true;
-    }
-  }
-
-  function filterCountryOptions(query) {
-    const q = query.trim().toLowerCase();
-    const current = inCountry.value;
-    inCountry.innerHTML = '';
-    const matches = allCountryOptions.filter(
-      (item) =>
-        !q ||
-        item.text.toLowerCase().includes(q) ||
-        item.value.toLowerCase().includes(q) ||
-        item.value === current,
-    );
-    for (const item of matches) {
-      const opt = document.createElement('option');
-      opt.value = item.value;
-      opt.textContent = item.text;
-      opt.dataset.dial = item.dial;
-      if (item.value === current) opt.selected = true;
-      inCountry.appendChild(opt);
-    }
-    syncSmsAvailability();
   }
 
   function formatCountdown(sec) {
@@ -707,10 +607,11 @@
         setFieldError(inPhone, 'Введіть коректний номер телефону.');
         return false;
       }
-      if (!inUyari.checked) {
-        setFieldError(inUyari, 'Потрібно погодитися з правилами TIR-парку.');
-        return false;
-      }
+    }
+
+    if (!inUyari.checked) {
+      setFieldError(inUyari, 'Потрібно погодитися з правилами TIR-парку.');
+      return false;
     }
 
     if (!getTurnstileToken()) {
@@ -752,8 +653,15 @@
   yukVar?.addEventListener('change', syncCargoFields);
   yukYok?.addEventListener('change', syncCargoFields);
   inBelgeTuru?.addEventListener('change', syncCargoFields);
-  countrySearch?.addEventListener('input', () => filterCountryOptions(countrySearch.value));
-  inCountry?.addEventListener('change', syncSmsAvailability);
+  inUyari?.addEventListener('change', () => {
+    if (inUyari.checked) {
+      inUyari.removeAttribute('aria-invalid');
+      inUyari.closest('.uyari-kutusu')?.querySelectorAll('p.alan-hata').forEach((el) => el.remove());
+      if (formHata && !formHata.hidden && /правилами/i.test(formHata.textContent || '')) {
+        showAlert(formHata, '');
+      }
+    }
+  });
 
   inKapiOnay?.addEventListener('change', () => {
     btnKapiEvet.disabled = !inKapiOnay.checked;
@@ -781,7 +689,7 @@
       telefon: inPhone.value.trim(),
       ulke: inCountry.value,
       uyarilarOnaylandi: inUyari.checked,
-      kanal: kanalSms.checked ? 'sms' : 'whatsapp',
+      kanal: 'whatsapp',
     };
 
     try {
@@ -911,7 +819,7 @@
     try {
       const result = await postHandler('TekrarGonder', {
         otpId: durum.otpId,
-        kanal: kanalSms.checked ? 'sms' : 'whatsapp',
+        kanal: 'whatsapp',
       });
       if (!result) return;
       const { json } = result;
@@ -980,17 +888,7 @@
     }
   }
 
-  function setEditMode(enabled) {
-    durum.editMode = Boolean(enabled);
-    slotIzgara?.classList.toggle('is-edit-mode', durum.editMode);
-    if (editModeBanner) editModeBanner.hidden = !durum.editMode;
-    renderStatusBadges();
-    if (durum.gun) void loadAvailability(durum.gun);
-  }
-
   window.MockRandevu = {
-    setEditMode,
-    getEditMode: () => durum.editMode,
     getSelectedDate: () => durum.gun,
     refreshAvailability: () => (durum.gun ? loadAvailability(durum.gun) : Promise.resolve()),
     syncRuntime,
@@ -1012,7 +910,6 @@
   renderStatusBadges();
   void initTurnstileWidget();
   syncCargoFields();
-  syncSmsAvailability();
 
   const initialTab =
     gunSekmeleri?.querySelector('.gun-sekme[aria-selected="true"]') ||

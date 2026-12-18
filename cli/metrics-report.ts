@@ -15,12 +15,12 @@ export type ParsedMetricsArgs = {
 export function parseSinceDuration(raw: string): number {
   const match = /^(\d+)(s|m|h|d)$/i.exec(raw.trim());
   if (!match) {
-    throw new Error(`Некоректний формат --since "${raw}". Очікується наприклад 30m, 1h, 24h або 7d.`);
+    throw new Error(`Invalid --since format "${raw}". Expected e.g. 30m, 1h, 24h, or 7d.`);
   }
   const amount = Number(match[1]);
   const unit = match[2].toLowerCase();
   if (!Number.isFinite(amount) || amount <= 0) {
-    throw new Error(`Некоректне значення --since "${raw}".`);
+    throw new Error(`Invalid --since value "${raw}".`);
   }
   const multipliers: Record<string, number> = {
     s: 1000,
@@ -52,20 +52,20 @@ export function parseArgs(argv: string[]): ParsedMetricsArgs {
     if (arg === '--mode' || arg.startsWith('--mode=')) {
       const value = arg === '--mode' ? argv[++i] : arg.slice('--mode='.length);
       if (value !== 'mock' && value !== 'real') {
-        throw new Error(`Некоректний --mode "${value ?? ''}". Дозволено: mock або real.`);
+        throw new Error(`Invalid --mode "${value ?? ''}". Allowed: mock or real.`);
       }
       result.mode = value;
       continue;
     }
     if (arg === '--since' || arg.startsWith('--since=')) {
       const value = arg === '--since' ? argv[++i] : arg.slice('--since='.length);
-      if (!value) throw new Error('Не вказано значення для --since (наприклад, --since 1h).');
+      if (!value) throw new Error('Missing value for --since (e.g. --since 1h).');
       result.sinceRaw = value;
       result.sinceMs = parseSinceDuration(value);
       continue;
     }
     if (arg.startsWith('-')) {
-      throw new Error(`Невідомий аргумент "${arg}".`);
+      throw new Error(`Unknown argument "${arg}".`);
     }
     if (!positionalSeen) {
       result.file = arg;
@@ -241,17 +241,17 @@ export function buildReport(records: MetricRecord[]): { timingRows: TimingRow[];
 
 function formatMap(map: Record<string, number>): string {
   const entries = Object.entries(map);
-  return entries.length ? entries.map(([k, v]) => `${k}=${v}`).join(', ') : '—';
+  return entries.length ? entries.map(([k, v]) => `${k}=${v}`).join(', ') : '-';
 }
 
 export function runCli(argv: string[]): void {
   const args = parseArgs(argv);
   if (args.help) {
-    console.log('Використання: npm run metrics -- [шлях] [--last] [--mode mock|real] [--since 1h|24h]');
+    console.log('Usage: npm run metrics -- [path] [--last] [--mode mock|real] [--since 1h|24h]');
     return;
   }
   if (!existsSync(args.file)) {
-    console.log(`Файл метрик "${args.file}" ще не створено.`);
+    console.log(`Metrics file "${args.file}" does not exist yet.`);
     return;
   }
   const all = readMetrics(args.file);
@@ -262,24 +262,24 @@ export function runCli(argv: string[]): void {
       args.mode ? `--mode=${args.mode}` : null,
       args.sinceRaw ? `--since=${args.sinceRaw}` : null,
     ].filter(Boolean);
-    console.log(`Метрик за заданими фільтрами (${active.length ? active.join(', ') : 'без фільтрів'}) не знайдено.`);
+    console.log(`No metrics found for filters (${active.length ? active.join(', ') : 'none'}).`);
     return;
   }
 
   const { timingRows, summary } = buildReport(filtered);
   console.log(
-    `Файл: ${args.file} | Сесії: ${summary.sessions.join(', ')} | Режим: ${summary.modes.join(', ')} | Період: ${summary.fromTs} .. ${summary.toTs}`,
+    `File: ${args.file} | Sessions: ${summary.sessions.join(', ')} | Mode: ${summary.modes.join(', ')} | Period: ${summary.fromTs} .. ${summary.toTs}`,
   );
   if (timingRows.length) {
-    console.log('\nТаймери (мс):');
+    console.log('\nTimings (ms):');
     console.table(timingRows);
   }
-  console.log('\nПідсумок сесії / лічильники:');
+  console.log('\nSession summary / counters:');
   console.table([
     {
       metric: 'http_requests_total',
       total: summary.http.total,
-      details: `успішних: ${summary.http.ok} (${summary.http.successRatePct}%), ${formatMap(summary.http.byKind)}`,
+      details: `ok: ${summary.http.ok} (${summary.http.successRatePct}%), ${formatMap(summary.http.byKind)}`,
     },
     {
       metric: 'slots_detected_total',

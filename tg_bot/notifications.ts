@@ -52,7 +52,7 @@ export class Notifications {
         this.metrics?.count('telegram_deliveries_total', 1, { kind: d.kind, result: 'uncertain' });
         const errText = formatError(e);
         this.logger.user(`user=${d.user_id} tracking=${d.tracking_id} action=notification_uncertain error=${errText}`, 'warn');
-        this.logger.warn('tg_bot', `Невизначений статус доставки сповіщення (${d.kind}): ${errText}.`);
+        this.logger.warn('tg_bot', `Uncertain notification delivery status (${d.kind}): ${errText}.`);
         continue;
       } finally {
         this.metrics?.timing('telegram_send_ms', performance.now() - started, { kind: d.kind });
