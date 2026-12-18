@@ -1,53 +1,53 @@
-# Mock-сайт Hamzabeyli (`mock_site/`)
+# Hamzabeyli Mock Site (`mock_site/`)
 
-[← Кореневий README](../README.md) · [Telegram-бот](../tg_bot/README.md) · [CLI-утиліти](../cli/README.md)
+[← Root README](../README.md) · [Telegram Bot](../tg_bot/README.md) · [CLI Utilities](../cli/README.md)
 
-Локальний DOM- і API-сумісний стенд сторінки бронювання `https://tirparklari.com.tr/randevu/al?park=hamzabeyli&lang=uk`. Створений для безпечної розробки, налагодження та E2E-тестування `tg_bot/`, `cli/` і `booking:live` без навантаження на реальний сайт і без створення реальних записів.
+A local DOM- and API-compatible clone of `https://tirparklari.com.tr/randevu/al?park=hamzabeyli&lang=uk`. Built for safe development, debugging, and E2E testing of `tg_bot/`, `cli/`, and `booking:live` without putting load on the live site or creating real bookings.
 
 ---
 
-## Склад модуля
+## Module Structure
 
-| Файл | Призначення |
+| File | Purpose |
 |---|---|
-| `mock_site/server.ts` | HTTP-сервер (`node:http`), роздача статики, публічні маршрути бронювання, `/admin/api/*` та інжекція збоїв |
-| `mock_site/state.ts` | Модель стану: фіксоване 4-денне вікно (`Europe/Istanbul`), 48 слотів/день, спалахи, валідація, утримання (`hold`), OTP і підтверджені бронювання |
-| `mock_site/proxy.ts` | `RealDataProxy` — кешований клієнт реальних даних `tirparklari.com.tr` (кеш `10–300 s`, знімок у Mock, повний `err.cause`) |
-| `mock_site/turnstile.ts` | `TurnstileService` — 5 режимів Cloudflare Turnstile і серверна перевірка `siteverify` (`action="baslat"`) |
-| `mock_site/public/index.html` | Головна сторінка бронювання (`/randevu/al?park=hamzabeyli&lang=uk`) |
-| `mock_site/public/admin.html` | Повноекранна адмін-панель (`/admin`) із 6 вкладками |
-| `mock_site/public/randevu.js` | Логіка форми бронювання, CSRF, Turnstile-віджет, `<dialog id="kapiOnay">`, OTP-таймер |
-| `mock_site/public/admin.js` | Інтерактивний UI 6 вкладок `/admin` із синхронізацією вкладок через `BroadcastChannel('tirparklari-mock-admin')` |
-| `mock_site/public/site.css` | Спільні стилі сторінки бронювання та адмін-панелі |
+| `mock_site/server.ts` | HTTP server (`node:http`), static assets, public booking endpoints, `/admin/api/*`, and fault injection |
+| `mock_site/state.ts` | State model: fixed 4-day window (`Europe/Istanbul`), 48 slots/day, flashes, validation, holds, OTP, and confirmed bookings |
+| `mock_site/proxy.ts` | `RealDataProxy` — cached client for live `tirparklari.com.tr` data (`10–300 s` TTL, snapshot to Mock, full `err.cause`) |
+| `mock_site/turnstile.ts` | `TurnstileService` — 5 Cloudflare Turnstile modes and server-side `siteverify` (`action="baslat"`) |
+| `mock_site/public/index.html` | Main booking page (`/randevu/al?park=hamzabeyli&lang=uk`) |
+| `mock_site/public/admin.html` | Full-screen admin panel (`/admin`) with 6 tabs |
+| `mock_site/public/randevu.js` | Booking form logic, CSRF, Turnstile widget, `<dialog id="kapiOnay">`, OTP timer |
+| `mock_site/public/admin.js` | Interactive UI for all 6 `/admin` tabs with cross-tab sync via `BroadcastChannel('tirparklari-mock-admin')` |
+| `mock_site/public/site.css` | Shared styles for the booking page and admin panel |
 
 ---
 
-## Запуск і адреси
+## Startup and URLs
 
-### Локально
+### Locally
 
 ```sh
 npm run mock:site
 ```
 
-Скрипт запускається з прапором Node.js `--use-system-ca` (щоб `RealDataProxy` коректно проходив TLS до `https://tirparklari.com.tr` на Windows).
+Runs with Node.js `--use-system-ca` so `RealDataProxy` validates TLS certificates against `https://tirparklari.com.tr` on Windows.
 
-> **Консоль vs файл логів:** у терміналі `mock:site` виводить **лише `WARN` та `ERROR`** (без спаму `INFO`-подій), а в `logs/monitor.log` записує всі події згідно з `LOG_LEVEL`.
+> **Console vs. log file:** In the terminal, `mock:site` prints **only `WARN` and `ERROR`** lines (no `INFO` spam), while `logs/monitor.log` records all events matching `LOG_LEVEL`.
 
-### У Docker
+### With Docker
 
 ```sh
 docker compose up -d
 ```
 
-### Адреси
+### URLs
 
-- **Сторінка запису:** `http://localhost:8787/randevu/al?park=hamzabeyli&lang=uk` (`/` редиректить сюди)
-- **Адмін-панель:** `http://localhost:8787/admin`
-- **Runtime-статус (healthcheck):** `http://localhost:8787/api/v1/mock/runtime`
-- **Сторінка перевантаження:** `http://localhost:8787/randevu/yogun`
+- **Booking page:** `http://localhost:8787/randevu/al?park=hamzabeyli&lang=uk` (`/` redirects here)
+- **Admin panel:** `http://localhost:8787/admin`
+- **Runtime status (healthcheck):** `http://localhost:8787/api/v1/mock/runtime`
+- **Rate-limit / overload page:** `http://localhost:8787/randevu/yogun`
 
-Щоб `tg_bot/`, `cli/` і `booking:live` працювали проти Mock-сайту, задайте у `.env`:
+To point `tg_bot/`, `cli/`, and `booking:live` at the Mock site, set in `.env`:
 
 ```env
 IS_REAL=false
@@ -56,117 +56,124 @@ MOCK_BASE_URL=http://localhost:8787
 
 ---
 
-## Головна сторінка бронювання (`/randevu/al`)
+## Main Booking Page (`/randevu/al`)
 
-Сторінка відтворює 3-кроковий процес бронювання:
-1. **Дата і час** — вибір однієї з 4 вкладок дат (`#gunSekmeleri`) та 30-хвилинного слота (`#slotIzgara`, інтервали з довгим тире `–`).
-2. **Дані ТЗ і підтвердження** — заповнення полів тягача, причепа, вантажу, типу документа (`T1` / `ATA`), MRN, категорії, громадянства, країни та номера телефону (канал підтвердження — лише **WhatsApp**).
-3. **OTP та результат** — після натискання **«Надіслати код у WhatsApp»** відкривається модальне вікно `<dialog id="kapiOnay">` для підтвердження митного пункту **Hamzabeyli**, далі `POST /randevu/al?handler=Baslat`, екран введення 6-значного коду (`#viewOtp` із таймером `#otpKalan`) та підтвердження (`#viewDone`).
+The page reproduces the 3-step booking flow:
 
-Особливості інтерфейсу після QA-оновлення (Етап 6.5):
-- Заголовок **Tır Parkları** є посиланням на головну сторінку `/randevu/al?park=hamzabeyli&lang=uk`; у шапці є пряме посилання **`/admin ↗`**.
-- Чекбокс **`#inUyari`** («Прочитав(ла) і погоджуюся з правилами.») перевіряється **завжди**, навіть коли в адмін-панелі увімкнено спрощений режим валідації.
+1. **Step 1 — Date, time, and vehicle details:**
+   - Select one of the 4 date tabs (`#gunSekmeleri`) and a 30-minute slot (`#slotIzgara`, intervals formatted with en-dash `–`).
+
+   ![Step 1: date tabs and morning slots](./screenshots/011-booking-page.jpg)
+
+   - Fill in tractor plate, trailer plate (or `У мене немає причепа` — No trailer), cargo status (`З вантажем` / `Без вантажу` — Loaded / Unloaded), document type (`T1` / `ATA`), MRN, category, and nationality.
+
+   ![Step 1: afternoon/evening slots and vehicle form](./screenshots/012-booking-page.jpg)
+
+   - Enter phone country and number (confirmation channel is **WhatsApp** only), check the mandatory rules checkbox `#inUyari` (`Прочитав(ла) і погоджуюся з правилами.` — I have read and agree to the rules), complete Turnstile if active, and click `Надіслати код у WhatsApp` (Send code via WhatsApp).
+
+   ![Step 1: phone, WhatsApp, mandatory #inUyari, Turnstile, and submit](./screenshots/013-booking-page.jpg)
+
+   > **QA cleanups (Stage 6.5):** `Tır Parkları` in the header links back to `/randevu/al?park=hamzabeyli&lang=uk`, and `/admin ↗` opens the admin panel directly. The `#inUyari` checkbox is enforced **always**, even when relaxed validation is enabled in `/admin`.
+
+2. **Step 2 — Border gate confirmation & OTP verification:**
+   - Clicking submit opens `<dialog id="kapiOnay">` to confirm the **Hamzabeyli** border gate, sends `POST /randevu/al?handler=Baslat`, and switches to `#viewOtp` with the hold countdown timer (`#otpKalan`).
+
+   ![Step 2: OTP verification #viewOtp with hold timer](./screenshots/021-otp-step.jpg)
+
+3. **Step 3 — Booking confirmed:**
+   - Submitting the 6-digit OTP (`POST /randevu/al?handler=Dogrula`) transitions to `#viewDone` showing the booking code (e.g., `HB-20261220-0002`) and QR code.
+
+   ![Step 3: Booking confirmed #viewDone with HB-20261220-0002 and QR code](./screenshots/022-otp-step.jpg)
 
 ---
 
-## 6 вкладок адмін-панелі (`/admin`)
+## 6 Admin Panel Tabs (`/admin`)
 
-Усі зміни в `/admin` застосовуються на льоту без перезапуску `mock_site`, `tg_bot` або `cli`, а відкриті вкладки `/randevu/al` синхронізуються через `BroadcastChannel`.
+All changes in `/admin` apply immediately on the fly without restarting `mock_site`, `tg_bot`, or `cli`, and open `/randevu/al` tabs stay synchronized via `BroadcastChannel`.
 
-### 1. Джерело даних і Proxy
-- Перемикач **`Mock-дані`** ↔ **`Реальні дані (Proxy)`**.
-- **Інтервал Proxy (`10–300` с):** кешує відповіді `GET /api/v1/randevu/musaitlik/hamzabeyli` з `tirparklari.com.tr` (з дедуплікацією паралельних запитів).
-- Відображає час останнього запиту, HTTP-статус або детальну причину помилки з розгорнутим ланцюжком `err.cause`.
-- Кнопка **«Зробити знімок реальних даних у Mock»** (`POST /admin/api/proxy/snapshot`) копіює поточну реальну доступність у локальний Mock-стан для подальшого редагування.
-- У режимі Proxy активні локальні утримання (`external: true`) накладаються поверх реальних слотів, не відправляючи нічого на реальний сайт.
+### 1. Data Source & Proxy (`1. Джерело даних і Proxy`)
+- Switches between `Mock-дані` (Mock data) and `Реальні дані (Proxy)` (Real data via Proxy).
+- **Proxy cache interval (`10–300` s):** caches `GET /api/v1/randevu/musaitlik/hamzabeyli` responses from `tirparklari.com.tr` with in-flight request deduplication.
+- Displays last fetch timestamp, HTTP status, or full `err.cause` error details.
+- Button `Зробити знімок реальних даних у Mock` (Snapshot real data into Mock) (`POST /admin/api/proxy/snapshot`) copies live availability into local Mock state for editing.
+- In Proxy mode, local holds (`external: true`) are overlaid on top of live slot counts without sending anything to the live site.
 
-### 2. Керування днями та слотами
-- Вибір дня з фіксованого 4-денного вікна за турецьким часом (`Europe/Istanbul`).
-- **Пресети дня:** «Зайняти весь день (0)», «Відкрити 3 випадкові», «Скинути день».
-- **«Спалах слота на N секунд»:** три підписані поля — `Час / інтервал`, `Тривалість (с)` (`1–600`), `Кількість місць` (`1–10`). Автоматично відкриває слот на заданий час і повертає попередній стан після таймера (ідеально для тестування миттєвої реакції бота, CLI та сценарію `SLOT_DISAPPEARED` у `booking:live`).
-- **Клік-редагування сітки:** лівий клік циклічно змінює місця `0 → 2 → 5 → 0`; `Shift+клік` або ПКМ миттєво ставить `0`.
-- **Минулі слоти:** слоти, час яких уже минув за турецьким часом, мають підпис **«Час минув»** і стан `disabled` (сервер також відхиляє їхню зміну з HTTP `409 slot_expired`).
+![Admin panel Tab 1: Data Source & Proxy](./screenshots/03-admin-tab-proxy.jpg)
 
-### 3. Валідація, утримання та OTP
-- **Валідація форми:** `Валідація: Увімкнено` (strict — перевірка формату полів і `libphonenumber-js` на фронтенді й бекенді) ↔ `Спрощено (без перевірок)` (relaxed — дозволяє швидкі ручні тести без заповнення всіх полів; `#inUyari` залишається обов'язковим).
-- **Утримання (`holdSeconds`):** тривалість життя OTP-сесії (`5–86400` с, типово `MOCK_DEFAULT_HOLD_SECONDS=360`).
-- **OTP-режим:** `Фіксований` (використовує `MOCK_DEFAULT_OTP`, типово `123456`) або `Випадковий (6 цифр)` — актуальний код для активного утримання завжди видно на вкладці 6.
+### 2. Days & Slots Management (`2. Керування днями та слотами`)
+- Selects a day from the fixed 4-day window (`Europe/Istanbul`).
+- **Day presets:** `Зайняти весь день (0)` (Fill all day to 0), `Відкрити 3 випадкові` (Open 3 random), `Скинути день` (Reset day).
+- **`Спалах слота на N секунд` (Flash slot for N seconds):** three labeled inputs — `Час / інтервал` (Time / slot), `Тривалість (с)` (Duration in seconds, `1–600`), and `Кількість місць` (Spot count, `1–10`). Temporarily opens a slot and restores its previous state when the timer expires (ideal for testing bot/CLI reactivity and `SLOT_DISAPPEARED` in `booking:live`).
+- **Click-to-edit grid:** left-click cycles `0 → 2 → 5 → 0`; `Shift+click` or right-click sets `0` immediately.
+- **Past slots:** slots whose start time has already passed in Turkey time are labeled `Час минув` (Time passed) and `disabled` (the server also rejects edits with HTTP `409 slot_expired`).
 
-### 4. Cloudflare Turnstile
-Підтримує **5 режимів** перевірки (`mock_site/turnstile.ts`) із серверним викликом `https://challenges.cloudflare.com/turnstile/v0/siteverify` та перевіркою `action="baslat"`:
+![Admin panel Tab 2: Days & Slots Management](./screenshots/04-admin-tab-slots.jpg)
 
-| Режим | Site Key | Secret Key | Поведінка |
+### 3. Validation, Hold & OTP (`3. Валідація, утримання та OTP`)
+- **Form validation:** `Валідація: Увімкнено` (Validation: Enabled / strict — enforces field formats and `libphonenumber-js` on both frontend and backend) ↔ `Спрощено (без перевірок)` (Relaxed / no checks — speeds up manual tests; `#inUyari` remains mandatory).
+- **Hold duration (`holdSeconds`):** OTP session lifetime (`5–86400` s, default `MOCK_DEFAULT_HOLD_SECONDS=360`).
+- **OTP mode:** `Фіксований` (Fixed — uses `MOCK_DEFAULT_OTP`, default `123456`) or `Випадковий (6 цифр)` (Random 6 digits — visible in Tab 6).
+
+![Admin panel Tab 3: Validation, Hold & OTP](./screenshots/05-admin-tab-validation.jpg)
+
+### 4. Cloudflare Turnstile (`4. Cloudflare Turnstile`)
+Supports **5 verification modes** (`mock_site/turnstile.ts`) with server-side `https://challenges.cloudflare.com/turnstile/v0/siteverify` and `action="baslat"` checks:
+
+| Mode | Site Key | Secret Key | Behavior |
 |---|---|---|---|
-| `off` | *(немає)* | *(немає)* | Локальна заглушка: клієнт генерує локальний токен, `siteverify` пропускає мережу й повертає успіх |
-| `test_pass` | `1x00000000000000000000AA` | `1x0000000000000000000000000000000AA` | Офіційні тестові ключі Cloudflare: завжди успішно |
-| `test_block` | `2x00000000000000000000AB` | `2x0000000000000000000000000000000AA` | Офіційні тестові ключі Cloudflare: завжди відмова (`CHALLENGE_FAILED`) |
-| `test_interactive` | `3x00000000000000000000FF` | `1x0000000000000000000000000000000AA` | Офіційні тестові ключі Cloudflare: вимагає інтерактивного кліку в браузері |
-| `custom` | `TURNSTILE_SITE_KEY` із `.env` | `TURNSTILE_SECRET_KEY` із `.env` | Справжні ключі Cloudflare для домену `localhost` |
+| `off` | *(none)* | *(none)* | Local stub: client generates a local token, `siteverify` skips network and succeeds |
+| `test_pass` | `1x00000000000000000000AA` | `1x0000000000000000000000000000000AA` | Official Cloudflare test keys: always passes |
+| `test_block` | `2x00000000000000000000AB` | `2x0000000000000000000000000000000AA` | Official Cloudflare test keys: always blocks (`CHALLENGE_FAILED`) |
+| `test_interactive` | `3x00000000000000000000FF` | `1x0000000000000000000000000000000AA` | Official Cloudflare test keys: requires interactive browser click |
+| `custom` | `TURNSTILE_SITE_KEY` from `.env` | `TURNSTILE_SECRET_KEY` from `.env` | Live Cloudflare keys configured for `localhost` |
 
-На вкладці також відображається картка останньої перевірки `siteverify` (`SUCCESS`/`FAILED`, режим, тривалість у мс, `error-codes`, `action`, `hostname`, `challenge_ts`).
+Also displays the latest `siteverify` result card (`SUCCESS`/`FAILED`, mode, duration in ms, `error-codes`, `action`, `hostname`, `challenge_ts`).
 
-### 5. Симулятор збоїв (Fault Injection)
-Керує відповідями `GET /api/v1/randevu/musaitlik/hamzabeyli` для перевірки стійкості бота, CLI й `booking:live`:
-- `none` — нормальна відповідь `HTTP 200` (JSON).
-- `http_429` — `HTTP 429` із заголовком `Retry-After: 10`.
+![Admin panel Tab 4: Cloudflare Turnstile](./screenshots/06-admin-tab-turnstile.jpg)
+
+### 5. Fault Injection (`5. Симулятор збоїв (Fault Injection)`)
+Controls `GET /api/v1/randevu/musaitlik/hamzabeyli` responses to test resilience of the bot, CLI, and `booking:live`:
+- `none` — normal `HTTP 200` (JSON).
+- `http_429` — `HTTP 429` with `Retry-After: 10`.
 - `http_503` — `HTTP 503` (`service_unavailable`).
-- `html_response` — `HTTP 200` із `text/html` сторінкою замість JSON.
-- `delay` — штучна затримка відповіді (`0–30000` мс).
+- `html_response` — `HTTP 200` returning `text/html` instead of JSON.
+- `delay` — artificial response delay (`0–30000` ms).
 
-### 6. Активні утримання (Hold) та бронювання
-- Таблиця активних утримань: дата/слот, тягач, **OTP-код**, залишок секунд, кнопка **«Скинути»** (`DELETE /admin/api/holds/:otpId`).
-- Таблиця підтверджених бронювань: номер запису (`HB-...`), дата/слот, тягач/причеп, маскований телефон, кнопка **«Очистити»** (`DELETE /admin/api/bookings`).
+![Admin panel Tab 5: Fault Injection](./screenshots/07-admin-tab-faults.jpg)
 
----
+### 6. Active Holds & Bookings (`6. Активні утримання (Hold) та бронювання`)
+- **Active holds table:** date/slot, tractor plate, **OTP code**, remaining seconds, and `Скинути` (Release) button (`DELETE /admin/api/holds/:otpId`).
+- **Confirmed bookings table:** booking code (`HB-YYYYMMDD-NNNN`, e.g., `HB-20261220-0002`), date/slot, tractor/trailer, masked phone, and `Очистити` (Clear) button (`DELETE /admin/api/bookings`).
 
-## Довідник HTTP API
-
-### Публічні маршрути Mock-сайту
-
-- `GET /randevu/al?park=hamzabeyli&lang=uk` — HTML-сторінка бронювання з CSRF-токеном.
-- `GET /api/v1/randevu/musaitlik/hamzabeyli?gun=YYYY-MM-DD` — JSON доступності (або симульований збій).
-- `GET /api/v1/mock/runtime` — поточний runtime-конфіг (`validationEnabled`, `otpMode`, `dataSource`, `turnstile`).
-- `POST /randevu/al?handler=Oturum` — перевірка сесії (потрібен заголовок `RequestVerificationToken`).
-- `POST /randevu/al?handler=Baslat` — створення утримання (потрібні `RequestVerificationToken` і `x-turnstile`).
-- `POST /randevu/al?handler=Dogrula` — перевірка OTP і підтвердження бронювання.
-- `POST /randevu/al?handler=TekrarGonder` — повторне надсилання OTP із cooldown.
-
-### Адмін API (`/admin/api/*`)
-
-- `GET /admin/api/state` — повний знімок стану адмін-панелі.
-- `PATCH /admin/api/config` — оновлення `dataSource`, `proxyIntervalSec`, `validationEnabled`, `holdSeconds`, `otpMode`, `fixedOtp`, `turnstileMode`, `faultMode`, `faultDelayMs`, `resendCooldownSeconds`.
-- `POST /admin/api/slot` — точкове оновлення слота (`date`, `baslangicDakika`, `kalan`, `acik`, `kapali`).
-- `POST /admin/api/day/preset` — застосування пресета (`fill_all`, `random_open`, `reset`, `flash_slot`).
-- `POST /admin/api/proxy/snapshot` — збереження знімка реальних даних у Mock.
-- `DELETE /admin/api/holds/:otpId` — примусове звільнення утримання.
-- `DELETE /admin/api/bookings` — очищення списку підтверджених бронювань.
+![Admin panel Tab 6: Active Holds & Bookings](./screenshots/08-admin-tab-holds.jpg)
 
 ---
 
-## Скріншоти інтерфейсу (місця для додавання)
+## HTTP API Reference
 
-Рекомендована папка для зображень: `mock_site/screenshots/`. Після додавання файлів розкоментуйте відповідні рядки вставки.
+### Public & Booking Endpoints
 
-1. **Головна сторінка бронювання (`/randevu/al`)** — `mock_site/screenshots/01-booking-page.png`
-   *Що зафіксувати:* 4 вкладки дат, сітка слотів, форма даних ТЗ, чекбокс `#inUyari`, віджет Turnstile та посилання `/admin ↗`.
-   <!-- ![Головна сторінка бронювання](./screenshots/01-booking-page.png) -->
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/` | Redirects (`302`) to `/randevu/al?park=hamzabeyli&lang=uk` |
+| `GET` | `/randevu/al?park=hamzabeyli&lang=uk` | Renders the main booking HTML page with a fresh CSRF token |
+| `GET` | `/admin` | Serves the 6-tab admin panel UI |
+| `GET` | `/randevu/yogun` | Renders the overload / HTTP 429 information page |
+| `GET` | `/api/v1/randevu/musaitlik/hamzabeyli?gun=YYYY-MM-DD` | Returns slot availability JSON (or simulated fault / Proxy data) |
+| `GET` | `/api/v1/mock/runtime` | Returns runtime config (`validationEnabled`, `otpMode`, `dataSource`, `turnstile`) |
+| `POST` | `/randevu/al?handler=Oturum` | Validates session (requires `RequestVerificationToken` header) |
+| `POST` | `/randevu/al?handler=Baslat` | Starts a hold (requires `RequestVerificationToken` and `x-turnstile` headers) |
+| `POST` | `/randevu/al?handler=Dogrula` | Verifies OTP code and creates a confirmed booking |
+| `POST` | `/randevu/al?handler=TekrarGonder` | Resends OTP code after the resend cooldown expires |
 
-2. **Крок підтвердження митного пункту та OTP** — `mock_site/screenshots/02-otp-step.png`
-   *Що зафіксувати:* екран введення 6-значного коду `#viewOtp` із таймером зворотного відліку `#otpKalan`.
-   <!-- ![Крок OTP на Mock-сайті](./screenshots/02-otp-step.png) -->
+### Admin API (`/admin/api/*`)
 
-3. **Адмін-панель `/admin` — Вкладка 1 (Джерело даних і Proxy)** — `mock_site/screenshots/03-admin-tab-proxy.png`
-   *Що зафіксувати:* перемикач `Mock-дані` / `Реальні дані (Proxy)`, інтервал, статус останнього запиту та кнопку знімка.
-   <!-- ![Адмін-панель: Джерело даних і Proxy](./screenshots/03-admin-tab-proxy.png) -->
-
-4. **Адмін-панель `/admin` — Вкладка 2 (Керування днями, спалах і сітка слотів)** — `mock_site/screenshots/04-admin-tab-slots.png`
-   *Що зафіксувати:* пресети дня, форму «Спалах слота на N секунд» та сітку слотів із заблокованими минулими слотами «Час минув».
-   <!-- ![Адмін-панель: Керування днями та слотами](./screenshots/04-admin-tab-slots.png) -->
-
-5. **Адмін-панель `/admin` — Вкладки 4–5 (Turnstile і Симулятор збоїв)** — `mock_site/screenshots/05-admin-turnstile-faults.png`
-   *Що зафіксувати:* вибір одного з 5 режимів Turnstile з карткою `siteverify` або налаштування симулятора збоїв.
-   <!-- ![Адмін-панель: Turnstile та симулятор збоїв](./screenshots/05-admin-turnstile-faults.png) -->
-
-6. **Адмін-панель `/admin` — Вкладка 6 (Активні утримання та бронювання)** — `mock_site/screenshots/06-admin-tab-holds.png`
-   *Що зафіксувати:* таблицю активних утримань із видимим OTP-кодом і таблицю підтверджених бронювань.
-   <!-- ![Адмін-панель: Активні утримання та бронювання](./screenshots/06-admin-tab-holds.png) -->
+| Method | Endpoint | Description |
+|---|---|---|
+| `GET` | `/admin/api/state` | Returns full admin snapshot (config, days, slots, flashes, proxy, Turnstile, holds, bookings) |
+| `PATCH` | `/admin/api/config` | Updates `dataSource`, `proxyIntervalSec`, `validationEnabled`, `holdSeconds`, `otpMode`, `fixedOtp`, `turnstileMode`, `faultMode`, `faultDelayMs`, `resendCooldownSeconds` |
+| `POST` | `/admin/api/slot` | Updates a single slot (`date`, `baslangicDakika`, `kalan`, `acik`, `kapali`) |
+| `POST` | `/admin/api/day/preset` | Applies a day preset (`fill_all`, `random_open`, `reset`, `flash_slot`) |
+| `POST` | `/admin/api/proxy/snapshot` | Fetches live availability and saves it into Mock state |
+| `DELETE` | `/admin/api/holds/:otpId` | Releases an active hold immediately |
+| `DELETE` | `/admin/api/bookings` | Clears all confirmed bookings |

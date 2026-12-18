@@ -1,33 +1,33 @@
-# CLI-утиліти (`cli/`)
+# CLI Utilities (`cli/`)
 
-[← Кореневий README](../README.md) · [Telegram-бот](../tg_bot/README.md) · [Mock-сайт](../mock_site/README.md)
+[← Root README](../README.md) · [Telegram Bot](../tg_bot/README.md) · [Mock Site](../mock_site/README.md)
 
-Усі термінальні точки входу розташовані в `cli/` і використовують спільне ядро `src/` (конфігурація `.env` / `IS_REAL`, `RequestCoordinator`, `Logger` і `MetricsRecorder`).
+All terminal entry points live in `cli/` and share the core modules in `src/` (`.env` / `IS_REAL` configuration, `RequestCoordinator`, `Logger`, and `MetricsRecorder`).
 
-> **Мова терміналу:** увесь консольний ввід/вивід і файлові логи працюють **англійською мовою** з ASCII-одиницями (`ms`, `s`, `m`), щоб уникнути проблем із кодуванням у Windows PowerShell і CMD.
+> **Terminal language:** All console input/output and log files are in **English** with ASCII units (`ms`, `s`, `m`) to avoid encoding issues in Windows PowerShell and CMD.
 
-## Зведена таблиця команд
+## Command Summary
 
-| Команда | Скрипт / файл | Режим | Docker (`profiles: ["cli"]`) |
+| Command | Script / File | Mode | Docker (`profiles: ["cli"]`) |
 |---|---|---|---|
-| `npm run once` | `cli/index.ts --once` | Одноразова перевірка 4-денного вікна | `docker compose run --rm cli npm run once` |
-| `npm start` | `cli/index.ts` | Безперервний моніторинг усіх днів | `docker compose run --rm cli npm start` |
-| `npm run watch:period` | `cli/index.ts --period` | Інтерактивний моніторинг дати й періоду | `docker compose run --rm -it cli npm run watch:period` |
-| `npm run booking:live` | `cli/live-cli.ts` (+ `booking-live.cmd`) | Live-пошук слота й супровід бронювання у Chromium | Запускається **локально на Windows** (GUI Chromium) |
-| `npm run booking` | `cli/booking.ts` | Застаріла безпечна підготовка форми (POST заблоковано) | Локально (GUI Chromium) |
-| `npm run metrics` | `cli/metrics-report.ts` | Агрегований звіт по `logs/metrics.jsonl` | `docker compose run --rm cli npm run metrics -- --last` |
-| `npm run monitoring:resume` | `cli/resume.ts` | Скидання збереженої паузи в `data/request-state.db` | `docker compose run --rm cli npm run monitoring:resume` |
+| `npm run once` | `cli/index.ts --once` | Single check of the 4-day window | `docker compose run --rm cli npm run once` |
+| `npm start` | `cli/index.ts` | Continuous monitoring of all days | `docker compose run --rm cli npm start` |
+| `npm run watch:period` | `cli/index.ts --period` | Interactive monitoring of a date and period | `docker compose run --rm -it cli npm run watch:period` |
+| `npm run booking:live` | `cli/live-cli.ts` (+ `booking-live.cmd`) | Live slot search and booking assistant in Chromium | Runs **locally on Windows** (GUI Chromium) |
+| `npm run booking` | `cli/booking.ts` | Legacy safe form-preparation mode (POST blocked) | Locally (GUI Chromium) |
+| `npm run metrics` | `cli/metrics-report.ts` | Aggregate report from `logs/metrics.jsonl` | `docker compose run --rm cli npm run metrics -- --last` |
+| `npm run monitoring:resume` | `cli/resume.ts` | Clear saved pause in `data/request-state.db` | `docker compose run --rm cli npm run monitoring:resume` |
 
 ---
 
 ## `npm run once`
 
-Виконує одну перевірку всіх дат поточного 4-денного вікна (`FALLBACK_DAYS=4`, часовий пояс `Europe/Istanbul`) без планової затримки між GET і завершується.
+Performs a single check of all dates in the current 4-day window (`FALLBACK_DAYS=4`, `Europe/Istanbul` time) without planned spacing between GETs, then exits.
 
-- Код виходу `0`, якщо всі дати перевірені успішно.
-- Код виходу `1`, якщо хоча б одна дата завершилася помилкою або повернула неповні дані.
+- Exit code `0` if all dates succeeded.
+- Exit code `1` if any date failed or returned incomplete data.
 
-**Приклад виводу (є вільні місця):**
+**Sample output (spots available):**
 
 ```text
 > tirparklarimonitor@1.0.0 once
@@ -42,14 +42,14 @@ Checked: 18/12/2026, 11:10 (TR)
   15:30-16:00 - 3 spots
 ```
 
-**Приклад виводу (місць немає):**
+**Sample output (no spots available):**
 
 ```text
 Checking Hamzabeyli availability...
 No available spots.
 ```
 
-**Приклад виводу, якщо `IS_REAL=false`, але локальний `mock_site` не запущений:**
+**Sample output when `IS_REAL=false` and the local `mock_site` is not running:**
 
 ```text
 Checking Hamzabeyli availability...
@@ -60,7 +60,7 @@ Checked: 18/12/2026, 11:11 (TR)
 Warning: check is incomplete; some data is unknown or unavailable.
 ```
 
-**Відповідні записи в `logs/monitor.log`:**
+**Corresponding `logs/monitor.log` entries:**
 
 ```text
 [2026-12-18 11:10:02 +03:00] [INFO] [app] Monitor started (mode: mock, interval: 1 m, delay: 0 ms, target: http://localhost:8787).
@@ -74,11 +74,11 @@ Warning: check is incomplete; some data is unknown or unavailable.
 
 ## `npm start`
 
-Запускає безперервний моніторинг усіх днів із кроком `POLL_INTERVAL_SECONDS` (типово `60 s`). Після першого знімка друкує оновлення в консоль лише тоді, коли змінився список вільних слотів, набір дат або повнота даних. Нові появи та збільшення місць також записуються в `data/available_slots.txt`.
+Runs continuous monitoring of all dates with `POLL_INTERVAL_SECONDS` (default `60 s`). After the initial snapshot, it prints updates to the console only when open slots, tracked dates, or completeness change. Newly opened or increased slots are also appended to `data/available_slots.txt`.
 
-Якщо задати `VERBOSE=true` у `.env`, логер дублюватиме події рівня `LOG_LEVEL` і вище прямо в консоль. Зупинка — `Ctrl+C`.
+Setting `VERBOSE=true` in `.env` echoes log lines matching `LOG_LEVEL` and above to the console. Stop with `Ctrl+C`.
 
-**Приклад виводу (зміна доступності у другому циклі):**
+**Sample output (availability change on the second cycle):**
 
 ```text
 Checking Hamzabeyli availability...
@@ -94,7 +94,7 @@ Changes:
 Monitoring stopped.
 ```
 
-**Відповідні записи в `logs/monitor.log`:**
+**Corresponding `logs/monitor.log` entries:**
 
 ```text
 [2026-12-18 11:11:04 +03:00] [INFO] [http] 2026-12-18: checked in 16 ms - no available spots.
@@ -108,11 +108,11 @@ Monitoring stopped.
 
 ## `npm run watch:period`
 
-Інтерактивно запитує дату `DD.MM.YYYY` із поточного 4-денного вікна та часовий інтервал `HH:mm-HH:mm` (кінець до `24:00`), після чого опитує **лише обрану дату** з інтервалом `PERIOD_POLL_INTERVAL_SECONDS` (типово `10 s`). Автоматично завершується, коли обраний період минув за турецьким часом або дата вийшла з вікна.
+Interactively prompts for a date `DD.MM.YYYY` within the current 4-day window and a time range `HH:mm-HH:mm` (up to `24:00`), then polls **only the selected date** every `PERIOD_POLL_INTERVAL_SECONDS` (default `10 s`). Automatically stops when the period ends in Turkey time or the date leaves the window.
 
-> **Правило перетину в `watch:period`:** показуються всі 30-хвилинні слоти, які **хоча б частково перетинаються** із заданим періодом (`slot.start < period.end && slot.end > period.start`). Наприклад, `20:01-20:02` включає `20:00-20:30`. Дотик лише на межі (`14:00-14:30` і `14:30-15:00`) перетином не вважається. (У Telegram-боті, на відміну від `watch:period`, вимагається повне входження слота в період.)
+> **Overlap rule in `watch:period`:** Shows every 30-minute slot that **at least partially overlaps** the selected range (`slot.start < period.end && slot.end > period.start`). For example, `20:01-20:02` includes `20:00-20:30`. Touching at a boundary (`14:00-14:30` vs `14:30-15:00`) is not an overlap. (By contrast, the Telegram bot requires the slot to fit completely inside the period.)
 
-**Приклад сесії:**
+**Sample session:**
 
 ```text
 Enter date (DD.MM.YYYY): 18.12.2026
@@ -126,7 +126,7 @@ Monitoring: 18.12.2026, 14:00-18:00
   14:00-14:30 - 2 spots
 ```
 
-**Запис у `logs/monitor.log`:**
+**Corresponding `logs/monitor.log` entries:**
 
 ```text
 [2026-12-18 11:15:01 +03:00] [INFO] [app] Monitor started (mode: mock, interval: 10 s, delay: 0 ms, target: http://localhost:8787).
@@ -137,18 +137,18 @@ Monitoring: 18.12.2026, 14:00-18:00
 
 ## `npm run booking:live` / `booking-live.cmd`
 
-Автоматизований Live-режим на базі Playwright Chromium (`headless: false`) для пошуку слота в заданому діапазоні дат і часу, заповнення форми бронювання на сайті (`mock_site` при `IS_REAL=false` або `tirparklari.com.tr` при `IS_REAL=true`), супроводу підтвердження митного пункту, проходження Turnstile та контролю таймера OTP.
+Automated live booking assistant powered by Playwright Chromium (`headless: false`). It searches for an open slot across a date or date range, fills the booking form on the target site (`mock_site` when `IS_REAL=false` or `tirparklari.com.tr` when `IS_REAL=true`), guides border-gate confirmation and Turnstile verification, and tracks the OTP countdown timer.
 
-### Підготовка
+### Setup
 
-- Встановіть браузер Playwright (один раз): `npx playwright install chromium`.
-- На Windows можна запускати подвійним кліком або з терміналу через `booking-live.cmd` (автоматично виставляє UTF-8 `chcp 65001` і викликає `npm run booking:live`).
-- Якщо `mock_site` запущений у Docker (`docker compose up -d`), локальний `booking:live` на Windows напряму підключається до `http://localhost:8787`.
+- Install Playwright Chromium once: `npx playwright install chromium`.
+- On Windows, launch via `booking-live.cmd` (double-click or terminal — automatically sets UTF-8 `chcp 65001` and runs `npm run booking:live`).
+- When `mock_site` runs in Docker (`docker compose up -d`), local `booking:live` on Windows connects directly to `http://localhost:8787`.
 
-### Введення параметрів і валідація
+### Input Prompts and Validation
 
-- Промпт дати показує **актуальну сьогоднішню та завтрашню дату за `Europe/Istanbul`** і приймає `YYYY-MM-DD` або `DD.MM.YYYY`, одиночну дату або діапазон `..`.
-- Усі поля перевіряються локально перед запуском пошуку; у разі помилок виводиться повний список причин по кожному полю (`LiveValidationError`):
+- The date prompt displays **dynamic today/tomorrow examples in `Europe/Istanbul`** and accepts `YYYY-MM-DD` or `DD.MM.YYYY`, either a single date or a `..` range.
+- All fields are validated locally before searching; invalid entries produce a multi-line breakdown per field (`LiveValidationError`):
 
 ```text
 Date (YYYY-MM-DD or DD.MM.YYYY, single date or range "..", e.g. 2026-12-18 or 18.12.2026..19.12.2026) 18.12.2026..19.12.2026
@@ -171,18 +171,18 @@ Form validation failed. Reasons:
 Please re-enter the form details.
 ```
 
-### Життєвий цикл і стани
+### Lifecycle States
 
-1. `INITIALIZING` — відображає `mode` (`mock`/`real`), `interval` та `target`.
-2. `SEARCHING` / `WAITING_FOR_DATE` / `WAITING_FOR_COOLDOWN` — очікує появи вільного 30-хвилинного слота (повне входження в інтервал).
-3. `PREPARING_FORM` — слот знайдено, запускається видимий Chromium і заповнює форму.
-4. `AWAITING_CONFIRMATION` — форма заповнена; користувач перевіряє поля, правила (`#inUyari`), митний пункт у модалці `<dialog id="kapiOnay">` і підтверджує надсилання у браузері.
-5. `SUBMISSION_PENDING` → `HOLD_ACTIVE` — після `POST ?handler=Baslat` подається звуковий сигнал (`\x07`) і відображається зворотний відлік утримання (`Hold remaining: 05:59`); користувач вводить 6-значний OTP-код у браузері.
-6. `VERIFYING_OTP` → `BOOKED` (друкує номер бронювання) або `EXPIRED` / `SLOT_DISAPPEARED` / `CHALLENGE_FAILED` / `UNKNOWN`.
+1. `INITIALIZING` — prints `mode` (`mock`/`real`), `interval`, and `target`.
+2. `SEARCHING` / `WAITING_FOR_DATE` / `WAITING_FOR_COOLDOWN` — polls for an available 30-minute slot that fits completely inside the requested time range.
+3. `PREPARING_FORM` — slot found; launches visible Chromium and fills the form.
+4. `AWAITING_CONFIRMATION` — form is ready; the operator verifies fields, rules (`#inUyari`), and the border gate modal (`<dialog id="kapiOnay">`), then submits in the browser.
+5. `SUBMISSION_PENDING` → `HOLD_ACTIVE` — after `POST ?handler=Baslat`, emits a terminal bell (`\x07`) and displays the hold countdown (`Hold remaining: 05:59`); the operator enters the 6-digit OTP code in the browser.
+6. `VERIFYING_OTP` → `BOOKED` (prints booking number) or `EXPIRED` / `SLOT_DISAPPEARED` / `CHALLENGE_FAILED` / `UNKNOWN`.
 
-> **Якщо попередня спроба завершилася зі статусом `UNKNOWN`:** при наступному запуску `booking:live` попросить перевірити сторінку «My Bookings» і ввести `VERIFIED`, щоб очистити блокування в `data/request-state.db`.
+> **If a previous attempt ended in `UNKNOWN`:** On the next run, `booking:live` prompts you to check "My Bookings" and type `VERIFIED` to clear the attempt lock in `data/request-state.db`.
 
-**Приклад консольного виводу успішної сесії `booking:live`:**
+**Sample console output of a successful `booking:live` session:**
 
 ```text
 INITIALIZING | mode: mock, interval: 10 s, target: http://localhost:8787
@@ -204,7 +204,7 @@ Review the result in the browser. Press Enter to finish.
 WAIT_ENDED reason=booked | Booking confirmed.
 ```
 
-**Відповідні записи в `logs/monitor.log`:**
+**Corresponding `logs/monitor.log` entries:**
 
 ```text
 [2026-12-18 11:20:05 +03:00] [INFO] [http] 2026-12-18: checked in 22 ms - available slots: 1 (2 spots).
@@ -223,34 +223,34 @@ WAIT_ENDED reason=booked | Booking confirmed.
 
 ## `npm run booking`
 
-Старіший режим безпечної підготовки форми без надсилання запитів бронювання: блокує всі не-`GET`/`HEAD` запити у браузері та підтримує збереження/завантаження зашифрованого профілю (`AES-256-GCM` + `scrypt`) у `data/booking/`:
+Legacy safe form-preparation mode: blocks all non-`GET`/`HEAD` requests in the browser context and supports saving/loading encrypted job profiles (`AES-256-GCM` + `scrypt`) under `data/booking/`:
 
 ```sh
 npm run booking
 npm run booking -- --load "data/booking/<file>.json.enc"
 ```
 
-> **Примітка:** після переходу реального сайту на підтвердження через WhatsApp основним інструментом для роботи з формою, Turnstile і OTP є `npm run booking:live`.
+> **Note:** Since the live site moved to WhatsApp OTP verification, `npm run booking:live` is the primary tool for form preparation, Turnstile, and OTP handling.
 
 ---
 
 ## `npm run metrics`
 
-Читає `logs/metrics.jsonl` (NDJSON) і будує зведені таблиці таймерів (`count`, `min`, `mean`, `p50`, `p95`, `p99`, `max` у мілісекундах) та лічильників сесії. Команда не бере `collector-lock.db` і може виконуватися паралельно з запущеним ботом.
+Reads `logs/metrics.jsonl` (NDJSON) and prints summary tables for timings (`count`, `min`, `mean`, `p50`, `p95`, `p99`, `max` in milliseconds) and session counters. It does not acquire `collector-lock.db` and can run alongside the bot.
 
-### Аргументи
+### Arguments
 
 ```text
 Usage: npm run metrics -- [path] [--last] [--mode mock|real] [--since 1h|24h]
 ```
 
-- `[path]` — шлях до файлу метрик (типово `logs/metrics.jsonl`).
-- `--last` — показати лише останню сесію (`session`), що відповідає іншим фільтрам.
-- `--mode mock|real` — фільтр за режимом (`IS_REAL=false` або `IS_REAL=true`).
-- `--since <N><s|m|h|d>` — фільтр за часом, наприклад `--since 30m`, `--since 1h`, `--since 24h`, `--since 7d`.
-- `--help` / `-h` — показати довідку.
+- `[path]` — path to the metrics file (default `logs/metrics.jsonl`).
+- `--last` — show only the most recent session matching the other filters.
+- `--mode mock|real` — filter by `IS_REAL=false` (`mock`) or `IS_REAL=true` (`real`).
+- `--since <N><s|m|h|d>` — time window filter, e.g., `--since 30m`, `--since 1h`, `--since 24h`, `--since 7d`.
+- `--help` / `-h` — print usage help.
 
-**Приклад виводу `npm run metrics -- --last`:**
+**Sample `npm run metrics -- --last` output:**
 
 ```text
 > tirparklarimonitor@1.0.0 metrics
@@ -294,12 +294,12 @@ Session summary / counters:
 
 ## `npm run monitoring:resume`
 
-Очищає збережену паузу (`tir_pause`) у `data/request-state.db`.
+Clears a persisted pause (`tir_pause`) in `data/request-state.db`.
 
 ```text
 Saved monitoring pause cleared.
 ```
-Якщо активної паузи немає:
+If no active pause exists:
 ```text
 No active pause or suspension found.
 ```

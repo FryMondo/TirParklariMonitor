@@ -1,152 +1,165 @@
-# Telegram-бот (`tg_bot/`)
+# Telegram Bot (`tg_bot/`)
 
-[← Кореневий README](../README.md) · [CLI-утиліти](../cli/README.md) · [Mock-сайт](../mock_site/README.md)
+[← Root README](../README.md) · [CLI Utilities](../cli/README.md) · [Mock Site](../mock_site/README.md)
 
-Telegram-бот на базі **grammY** (long polling) та **SQLite** (`node:sqlite`), який відстежує доступність слотів на TIR-паркінгу Hamzabeyli для кількох користувачів у приватних чатах.
+A multi-user Telegram bot built with **grammY** (long polling) and **SQLite** (`node:sqlite`) that monitors slot availability at the Hamzabeyli TIR parking in private chats.
 
-> **Мова:** повідомлення та кнопки бота в Telegram написані українською мовою. Консольні повідомлення, файли `logs/monitor.log` і `logs/users.log` пишуться англійською (з ASCII-одиницями `ms`, `s`, `m`).
+> **Language split:** All Telegram messages and UI buttons are in Ukrainian. Console output, `logs/monitor.log`, and `logs/users.log` are written in English with ASCII units (`ms`, `s`, `m`).
 
 ---
 
-## Склад модуля
+## Module Structure
 
-| Файл | Призначення |
+| File | Purpose |
 |---|---|
-| `tg_bot/index.ts` | Точка входу: перевірка `.env` і токена, ініціалізація `RequestCoordinator`, `Repository`, `SharedMonitor`, `Notifications`, запуск long polling |
-| `tg_bot/bot.ts` | Команди `/start`, `/menu`, `/cancel`, клавіатура головного меню, діалог створення періоду, inline-кнопки керування відстеженнями |
-| `tg_bot/monitor.ts` | `SharedMonitor`: спільний планувальник опитування дат, порівняння станів, формування сповіщень `INITIAL`, `OPENED`, `CHANGE`, `URGENT` |
-| `tg_bot/notifications.ts` | `Notifications`: черга доставки, обробка Telegram 429 (`retry_after`), статус `UNCERTAIN`, видалення попередніх повідомлень `CHANGE` |
-| `tg_bot/database.ts` | `Repository`: SQLite-схема (`monitor.db`, WAL, foreign keys, `user_version=1`), CRUD для користувачів, відстежень, слотів і черги доставки |
+| `tg_bot/index.ts` | Entry point: validates `.env` and token, initializes `RequestCoordinator`, `Repository`, `SharedMonitor`, `Notifications`, and starts long polling |
+| `tg_bot/bot.ts` | Commands (`/start`, `/menu`, `/cancel`), main reply keyboard, period-creation flow, and inline tracking controls |
+| `tg_bot/monitor.ts` | `SharedMonitor`: shared polling scheduler, state comparison, and `INITIAL`, `OPENED`, `CHANGE`, `URGENT` notification generation |
+| `tg_bot/notifications.ts` | `Notifications`: persistent delivery queue, Telegram 429 (`retry_after`) handling, `UNCERTAIN` state, and cleanup of prior `CHANGE` messages |
+| `tg_bot/database.ts` | `Repository`: SQLite schema (`monitor.db`, WAL, foreign keys, `user_version=1`), CRUD for users, trackings, slot states, and deliveries |
 
 ---
 
-## Налаштування токена та `.env`
+## Token Setup and `.env`
 
-1. Створіть `.env` із `.env.example` (якщо ще не створено) і збережіть у **UTF-8**.
-2. Отримайте токен у `@BotFather` та додайте в `.env`:
+1. Create `.env` from `.env.example` (if not already present) and save it in **UTF-8**.
+2. Obtain a bot token from `@BotFather` and add it to `.env`:
 
 ```env
 TELEGRAM_ENABLED=true
 TELEGRAM_BOT_TOKEN=123456789:AA...your_token...
 ```
 
-> **Безпека:** не вставляйте токен у код, звіти чи публічні логи. Логер автоматично маскує токен на `[REDACTED_TOKEN]`, проте `.env` має залишатися поза Git (він у `.gitignore`).
+> **Security:** Never paste the token into code, reports, or public logs. The logger automatically masks tokens as `[REDACTED_TOKEN]`, and `.env` is excluded via `.gitignore`.
 
-> **Зауваження для Windows CMD / PowerShell:** якщо в поточній сесії терміналу задано порожню змінну середовища `TELEGRAM_BOT_TOKEN`, вона перекриває значення з `.env`. Очистіть її:
+> **Windows CMD / PowerShell note:** If an empty `TELEGRAM_BOT_TOKEN` environment variable is set in your current shell session, it overrides `.env`. Clear it first:
 > - **CMD:** `set TELEGRAM_BOT_TOKEN=`
 > - **PowerShell:** `Remove-Item Env:TELEGRAM_BOT_TOKEN -ErrorAction SilentlyContinue`
 
-### Релевантні змінні `.env`
+### Relevant `.env` Variables
 
-| Змінна | Типове значення | Призначення |
+| Variable | Default | Description |
 |---|---|---|
-| `IS_REAL` | `true` | `true` — реальний `tirparklari.com.tr`; `false` — локальний Mock-сайт (`MOCK_BASE_URL`) |
-| `TELEGRAM_ENABLED` | `true` | Дозвіл запуску `npm run bot` |
-| `TELEGRAM_BOT_TOKEN` | *(порожньо)* | Токен Telegram-бота (обов'язковий) |
-| `DATABASE_PATH` | `./data/monitor.db` | Шлях до SQLite-бази бота |
-| `POLL_INTERVAL_SECONDS` | `60` | Інтервал перевірки дат для загального відстеження (`GENERAL`) |
-| `PERIOD_POLL_INTERVAL_SECONDS` | `10` | Інтервал перевірки дати для періодів (`PERIOD`) |
-| `DEFAULT_URGENT_NOTIFICATIONS` | `false` | Початковий стан гучних сповіщень для нових періодів |
-| `LOG_LEVEL` | `info` | Рівень деталізації логів (`debug`, `info`, `warn`, `error`) |
-| `LOG_RETENTION_DAYS` | `30` | Термін зберігання ротованих логів |
+| `IS_REAL` | `true` | `true` — live `tirparklari.com.tr`; `false` — local Mock site (`MOCK_BASE_URL`) |
+| `TELEGRAM_ENABLED` | `true` | Allows starting `npm run bot` |
+| `TELEGRAM_BOT_TOKEN` | *(empty)* | Telegram bot token (required) |
+| `DATABASE_PATH` | `./data/monitor.db` | Path to the bot SQLite database |
+| `POLL_INTERVAL_SECONDS` | `60` | Polling interval for general trackings (`GENERAL`) |
+| `PERIOD_POLL_INTERVAL_SECONDS` | `10` | Polling interval for period trackings (`PERIOD`) |
+| `DEFAULT_URGENT_NOTIFICATIONS` | `false` | Default urgent notification state for newly created periods |
+| `LOG_LEVEL` | `info` | Minimum log severity (`debug`, `info`, `warn`, `error`) |
+| `LOG_RETENTION_DAYS` | `30` | Retention period in days for rotated logs |
 
 ---
 
-## Запуск
+## Running the Bot
 
-### Локально
+### Locally
 
 ```sh
 npm run bot
 ```
 
-Консольний вивід при успішному запуску:
+Expected console output on startup:
 
 ```text
 Telegram bot started. Press Ctrl+C to stop.
 ```
 
-Зупинка виконується через `Ctrl+C` (коректно завершує polling, очікує активні задачі та закриває SQLite).
+Stop with `Ctrl+C` (gracefully stops polling, waits for active tasks, and closes SQLite).
 
-### Через Docker Compose (`docker-compose.yml`)
+### With Docker Compose (`docker-compose.yml`)
 
 ```sh
 docker compose up -d
 docker compose logs -f tg-bot
 ```
 
-У Docker-мережі контейнер `tg-bot` автоматично стартує після готовності `mock-site` (`condition: service_healthy`) і при `IS_REAL=false` звертається до `http://mock-site:8787` (через перевизначення `MOCK_BASE_URL`). При `IS_REAL=true` бот звертається напряму до `https://tirparklari.com.tr`. Спільні томи `./data` та `./logs` зберігають базу й логи на хості.
+Inside the Docker network, `tg-bot` waits for `mock-site` (`condition: service_healthy`) and connects to `http://mock-site:8787` when `IS_REAL=false` (via `MOCK_BASE_URL` override). When `IS_REAL=true`, it connects directly to `https://tirparklari.com.tr`. Shared `./data` and `./logs` volumes persist the database and logs on the host.
 
 ---
 
-## Команди та сценарії роботи
+## Commands and User Workflows
 
-Бот працює **лише у приватних чатах**.
+The bot operates **in private chats only**.
 
-### Slash-команди
+### Slash Commands
 
-- `/start` — реєструє користувача, скидає незавершене введення та показує головне меню.
-- `/menu` — скидає незавершене введення та повертає головну клавіатуру.
-- `/cancel` — скасовує поточний крок створення періоду й повертає меню.
+- `/start` — registers the user, clears any unfinished draft, and displays the main menu (`Оберіть дію:` — Choose an action).
+- `/menu` — clears any unfinished draft and returns the main reply keyboard.
+- `/cancel` — cancels the current period-creation step and returns to the main menu.
 
-### Кнопки головного меню
+![Telegram bot main menu](./screenshots/01-main-menu.jpg)
 
-1. **`🔍 Перевірити місця`**
-   Виконує перевірку всіх 4 днів поточного вікна (`Europe/Istanbul`) через `monitor.getDates()` (із використанням свіжого кешу або дедуплікації з поточним запитом) і виводить доступні слоти.
+### Main Menu Buttons
 
-2. **`🌍 Відстежувати всі дні`**
-   Створює одне загальне відстеження (`GENERAL`) на користувача (обмеження унікальності на рівні БД). Після першої перевірки надсилає початковий знімок і далі повідомляє про появу, зникнення або зміну кількості місць. Діє до ручного видалення.
+1. **`🔍 Перевірити місця` (Check availability)**
+   Checks all 4 days in the current `Europe/Istanbul` window via `monitor.getDates()` (reusing fresh cache or deduplicating with an in-flight request) and sends a formatted summary of open slots (`🔍 Hamzabeyli — доступні місця`).
 
-3. **`📅 Відстежувати період`**
-   Покроковий діалог створення відстеження (`PERIOD`):
-   - Крок 1: дата у форматі `DD.MM.YYYY` (можна вказати майбутню дату поза поточним 4-денним вікном — тоді відстеження отримує статус `WAITING_FOR_DATE` і активується автоматично, щойно дата відкриється на сайті).
-   - Крок 2: інтервал `HH:mm-HH:mm` (до `24:00`).
-   - Крок 3: підтвердження інлайн-кнопкою **«Створити відстеження»** або **«Скасувати»**.
+   ![Check availability output](./screenshots/02-check-availability.jpg)
 
-   > **Важлива відмінність від CLI `watch:period`:** у Telegram-боті показуються лише ті 30-хвилинні слоти, які **повністю** входять у вибраний період (`slot.start >= period.start && slot.end <= period.end`). Наприклад, період `18:15-20:00` **не** включає слот `18:00–18:30`. Слоти, що вже почалися за турецьким часом, не показуються. Після завершення часу періоду відстеження автоматично видаляється, а користувач отримує повідомлення про завершення.
+2. **`🌍 Відстежувати всі дні` (Track all days)**
+   Creates a single `GENERAL` tracking per user (enforced by a unique index in SQLite). Sends an initial snapshot after the first check and subsequently notifies on newly opened, increased, decreased, or sold-out slots until manually deleted.
 
-4. **`📋 Мої відстеження`**
-   Показує список активних і очікуючих відстежень із кнопками:
-   - **«Переглянути»** — поточна доступність за вибраним відстеженням.
-   - **«Видалити»** — видалення після підтвердження (**«Так, видалити»**).
-   - **«Гучне сповіщення: увімкнути / вимкнути»** — перемикач режиму `URGENT` (лише для `PERIOD`).
+3. **`📅 Відстежувати період` (Track a period)**
+   Step-by-step dialog to create a `PERIOD` tracking:
+   - Step 1: Enter date in `DD.MM.YYYY` format (future dates outside the current 4-day window are accepted and stored as `WAITING_FOR_DATE`, activating automatically once the date opens on the site).
+   - Step 2: Enter time range `HH:mm-HH:mm` (up to `24:00`).
+   - Step 3: Confirm with the inline button `Створити відстеження` (Create tracking) or `Скасувати` (Cancel).
 
-   Якщо у черзі є повідомлення зі статусом `UNCERTAIN`, у верхній частині списку з'являється кнопка **«Повторити надсилання»**.
+   > **Key difference from CLI `watch:period`:** The Telegram bot only includes 30-minute slots that **fit completely** inside the selected period (`slot.start >= period.start && slot.end <= period.end`). For example, `18:15-20:00` does **not** include `18:00–18:30`. Slots that have already started in Turkey time are excluded. Expired periods are automatically removed and trigger a completion message.
 
----
+   ![Create a period tracking](./screenshots/03-create-period.jpg)
 
-## Сповіщення, планувальник і надійність
+4. **`📋 Мої відстеження` (My trackings)**
+   Lists active and waiting trackings with inline actions:
+   - `Переглянути` (View) — shows current availability for that tracking.
+   - `Видалити` (Delete) — deletes the tracking after confirmation (`Так, видалити` — Yes, delete).
+   - `Гучне сповіщення: увімкнути / вимкнути` (Urgent alert: enable / disable) — toggles `URGENT` mode (`PERIOD` trackings only).
 
-- **Частота тіку:** `pollTickMs = min(1000, interval, periodInterval)` — планувальник перевіряє, які дати потребують оновлення, з точністю до `1 s` і запитує лише дати, потрібні активним відстеженням.
-- **Типи повідомлень у черзі (`deliveries`):**
-  - `INITIAL` — початковий стан при створенні активного відстеження.
-  - `OPENED` — дата, яка була в `WAITING_FOR_DATE`, відкрилася на сайті.
-  - `CHANGE` — зміна місць для конкретного слота (`🟢 З’явилися вільні місця!`, `🟢 З’явилися додаткові місця!`, `🔴 Місця закінчилися.`, `🔄 Кількість місць зменшилася.`). Після успішного надсилання нового `CHANGE` бот намагається видалити попереднє повідомлення для цього ж слота (Telegram Bot API дозволяє видаляти повідомлення віком до **48 годин**).
-  - `URGENT` — окреме повідомлення `🚨 УВАГА! З’ЯВИЛИСЯ ВІЛЬНІ МІСЦЯ!`, яке об'єднує всі появи/збільшення місць у межах циклу для періодів із увімкненим гучним сповіщенням.
-- **Обробка збоїв Telegram:**
-  - При `HTTP 429` (`retry_after`) черга очікує вказаний час і повторює відправку.
-  - При мережевому обриві або аварії під час `sendMessage` запис переходить у статус `UNCERTAIN` і **не повторюється автоматично**, щоб уникнути прихованих дублікатів; користувач може вручну перезапустити доставку в «📋 Мої відстеження».
+   If any deliveries are in the `UNCERTAIN` state, a `Повторити надсилання` (Retry delivery) button appears at the top of the list.
+
+   ![My trackings list](./screenshots/04-my-trackings.jpg)
 
 ---
 
-## База даних (`data/monitor.db`)
+## Notifications, Scheduler, and Reliability
 
-SQLite-база працює з увімкненими `PRAGMA foreign_keys=ON` та `PRAGMA journal_mode=WAL` (`user_version = 1`):
+- **Scheduler tick:** `pollTickMs = min(1000, interval, periodInterval)` — checks due dates every `1 s` and only polls dates needed by active trackings.
+- **Delivery queue (`deliveries`) message types:**
+  - `INITIAL` — initial state when an active tracking is created.
+  - `OPENED` — a date that was in `WAITING_FOR_DATE` has opened on the site.
+  - `CHANGE` — slot-level change (`🟢 З’явилися вільні місця!` / Spots appeared, `🟢 З’явилися додаткові місця!` / Additional spots appeared, `🔴 Місця закінчилися.` / Spots sold out, `🔄 Кількість місць зменшилася.` / Spot count decreased). After sending a new `CHANGE` message, the bot attempts to delete the previous message for the same slot (Telegram Bot API allows deleting messages up to **48 hours** old).
+  - `URGENT` — consolidated alert (`🚨 УВАГА! З’ЯВИЛИСЯ ВІЛЬНІ МІСЦЯ!` — Attention! Free spots appeared!) combining all new or increased slots in a cycle for periods with urgent alerts enabled.
 
-- `users` — внутрішній ID, `telegram_user_id`, `chat_id`, мітки активності.
-- `trackings` — активні та очікуючі відстеження (`GENERAL` / `PERIOD`, `status`, `urgent`, `initialized`).
-- `slot_states` — останні збережені стани слотів для порівняння змін (при перезапуску `comparable` скидається до першої свіжої відповіді).
-- `notification_messages` — `message_id` останніх сповіщень `CHANGE` для подальшого видалення.
-- `deliveries` — персистентна черга доставки (`PENDING`, `SENDING`, `UNCERTAIN`).
-- `service_state` — лічильник ID відстежень та глобальний `telegram_retry_until`.
+  ![Availability notifications: spots appeared and spots gone](./screenshots/05-notifications.jpg)
 
-Для резервної копії зупиніть бота та скопіюйте `data/monitor.db` разом із `monitor.db-wal` і `monitor.db-shm` (якщо існують).
+  ![Availability notifications: spots gone and spot count decreased](./screenshots/051-notifications.jpg)
+
+- **Telegram error handling:**
+  - On `HTTP 429` (`retry_after`), the queue pauses until the specified deadline and retries automatically.
+  - On an ambiguous network failure or crash during `sendMessage`, the delivery is marked `UNCERTAIN` and is **not** retried automatically (preventing hidden duplicates); the user can manually retry it from `📋 Мої відстеження` (My trackings).
 
 ---
 
-## Логи та метрики
+## SQLite Database (`data/monitor.db`)
 
-- **`logs/users.log`** — події користувачів і доставки сповіщень:
+The database runs with `PRAGMA foreign_keys=ON` and `PRAGMA journal_mode=WAL` (`user_version = 1`):
+
+- `users` — internal user ID, `telegram_user_id`, `chat_id`, activity timestamps.
+- `trackings` — active and waiting trackings (`GENERAL` / `PERIOD`, `status`, `urgent`, `initialized`).
+- `slot_states` — last known slot counts for change detection (`comparable` is reset on restart until a fresh response arrives).
+- `notification_messages` — `message_id` of the latest `CHANGE` message per slot for replacement cleanup.
+- `deliveries` — persistent delivery queue (`PENDING`, `SENDING`, `UNCERTAIN`).
+- `service_state` — tracking ID sequence and global `telegram_retry_until`.
+
+To back up the database, stop the bot and copy `data/monitor.db` together with `monitor.db-wal` and `monitor.db-shm` (if present).
+
+---
+
+## Logs and Metrics
+
+- **`logs/users.log`** — user actions and delivery outcomes:
 
 ```text
 [2026-12-18 11:05:01 +03:00] [INFO] [tg_bot] user=1 action=registered
@@ -158,7 +171,7 @@ SQLite-база працює з увімкненими `PRAGMA foreign_keys=ON` 
 [2026-12-18 11:06:10 +03:00] [INFO] [tg_bot] user=1 tracking=21 action=tracking_deleted
 ```
 
-- **`logs/monitor.log`** — старт/зупинка бота, фонові HTTP-запити та виявлені зміни слотів:
+- **`logs/monitor.log`** — bot startup/shutdown, background HTTP requests, and detected slot changes:
 
 ```text
 [2026-12-18 11:04:58 +03:00] [INFO] [tg_bot] Telegram bot starting (mode: mock, interval: 1 m, period: 10 s, delay: 0 ms, target: http://localhost:8787).
@@ -166,30 +179,4 @@ SQLite-база працює з увімкненими `PRAGMA foreign_keys=ON` 
 [2026-12-18 11:05:30 +03:00] [INFO] [monitor] 2026-12-18 15:00-15:30: spots changed (0 -> 2).
 ```
 
-- **Метрики в `logs/metrics.jsonl`:** `telegram_queue_wait_ms`, `telegram_send_ms`, `detection_to_telegram_sent_ms`, `event_processing_ms`, а також лічильник `telegram_deliveries_total` (`sent`, `rate_limited`, `uncertain`). Перегляд: `npm run metrics -- --last`.
-
----
-
-## Скріншоти інтерфейсу (місця для додавання)
-
-Рекомендована папка для зображень: `tg_bot/screenshots/`. Після додавання файлів розкоментуйте відповідні рядки вставки.
-
-1. **Головне меню (`/start`)** — `tg_bot/screenshots/01-main-menu.png`
-   *Що зафіксувати:* повідомлення «Оберіть дію:» та 4 кнопки reply-клавіатури (`🔍 Перевірити місця`, `🌍 Відстежувати всі дні`, `📅 Відстежувати період`, `📋 Мої відстеження`).
-   <!-- ![Головне меню Telegram-бота](./screenshots/01-main-menu.png) -->
-
-2. **Швидка перевірка місць (`🔍 Перевірити місця`)** — `tg_bot/screenshots/02-check-availability.png`
-   *Що зафіксувати:* відповідь `🔍 Hamzabeyli — доступні місця` із розбивкою за 4 датами турецького вікна.
-   <!-- ![Перевірка доступних місць](./screenshots/02-check-availability.png) -->
-
-3. **Створення відстеження періоду (`📅 Відстежувати період`)** — `tg_bot/screenshots/03-create-period.png`
-   *Що зафіксувати:* введення дати й часу та картку підтвердження з кнопками «Створити відстеження» / «Скасувати».
-   <!-- ![Створення відстеження періоду](./screenshots/03-create-period.png) -->
-
-4. **Список «📋 Мої відстеження»** — `tg_bot/screenshots/04-my-trackings.png`
-   *Що зафіксувати:* картку активного відстеження з inline-кнопками «Переглянути», «Видалити» та перемикачем «Гучне сповіщення».
-   <!-- ![Мої відстеження](./screenshots/04-my-trackings.png) -->
-
-5. **Сповіщення про появу місць (`CHANGE` / `URGENT`)** — `tg_bot/screenshots/05-notifications.png`
-   *Що зафіксувати:* повідомлення `🟢 З’явилися вільні місця!` або `🚨 УВАГА! З’ЯВИЛИСЯ ВІЛЬНІ МІСЦЯ!` із часом перевірки `(TR)` і посиланням на форму.
-   <!-- ![Сповіщення про появу місць](./screenshots/05-notifications.png) -->
+- **Metrics in `logs/metrics.jsonl`:** `telegram_queue_wait_ms`, `telegram_send_ms`, `detection_to_telegram_sent_ms`, `event_processing_ms`, and the `telegram_deliveries_total` counter (`sent`, `rate_limited`, `uncertain`). View via `npm run metrics -- --last`.
