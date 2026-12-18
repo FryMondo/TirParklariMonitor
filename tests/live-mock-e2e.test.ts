@@ -283,7 +283,8 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
     const { handle, url } = await startE2EServer({ turnstileMode: 'off' });
     const day1 = handle.state.getWindowDates()[1];
 
-    // Fill all slots then flash 15:00 (900) for 2 seconds
+    // Fill all slots then open 15:00 (900) with enough headroom for Chromium startup;
+    // once AWAITING_CONFIRMATION is reached, shorten flash_slot to 1s deterministically.
     await fetch(`${url}/admin/api/day/preset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -292,7 +293,7 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
     const flashRes = await fetch(`${url}/admin/api/day/preset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ date: day1, action: 'flash_slot', baslangicDakika: 900, durationSec: 2, kalan: 2 }),
+      body: JSON.stringify({ date: day1, action: 'flash_slot', baslangicDakika: 900, durationSec: 15, kalan: 2 }),
     });
     expect(flashRes.status).toBe(200);
 
@@ -303,7 +304,12 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
       if (msg.startsWith('AWAITING_CONFIRMATION')) {
         driver = (async () => {
           const page = getActivePage(browser);
-          await new Promise((r) => setTimeout(r, 2250));
+          await fetch(`${url}/admin/api/day/preset`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ date: day1, action: 'flash_slot', baslangicDakika: 900, durationSec: 1, kalan: 2 }),
+          });
+          await new Promise((r) => setTimeout(r, 1250));
           await page.evaluate(async () => {
             await (window as unknown as { MockRandevu: { refreshAvailability: () => Promise<void> } }).MockRandevu.refreshAvailability();
           });
@@ -346,7 +352,7 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
     await fetch(`${url}/admin/api/day/preset`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ date: day1, action: 'flash_slot', baslangicDakika: 900, durationSec: 2, kalan: 1 }),
+      body: JSON.stringify({ date: day1, action: 'flash_slot', baslangicDakika: 900, durationSec: 15, kalan: 1 }),
     });
 
     const browser = await launchWithTurnstileStub();
@@ -356,8 +362,13 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
       if (msg.startsWith('AWAITING_CONFIRMATION')) {
         driver = (async () => {
           const page = getActivePage(browser);
-          // Wait until flash expires on backend without refreshing DOM, then submit
-          await new Promise((r) => setTimeout(r, 2250));
+          // Shorten flash deterministically after form is ready, wait for expiry without refreshing DOM, then submit
+          await fetch(`${url}/admin/api/day/preset`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ date: day1, action: 'flash_slot', baslangicDakika: 900, durationSec: 1, kalan: 1 }),
+          });
+          await new Promise((r) => setTimeout(r, 1250));
           await page.locator('#inUyari').check();
           await page.locator('#btnGonder').click();
           await page.locator('#kapiOnay').waitFor({ state: 'visible' });
