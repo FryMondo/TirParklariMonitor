@@ -1,5 +1,12 @@
 # TirParklariMonitor
 
+[![CI](https://github.com/FryMondo/TirParklariMonitor/actions/workflows/ci.yml/badge.svg)](https://github.com/FryMondo/TirParklariMonitor/actions/workflows/ci.yml)
+[![Node.js](https://img.shields.io/badge/Node.js-22%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?logo=typescript&logoColor=white)](https://www.typescriptlang.org/)
+[![Playwright](https://img.shields.io/badge/Playwright-E2E-2EAD33?logo=playwright&logoColor=white)](https://playwright.dev/)
+[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](./docker-compose.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
+
 An availability monitoring and automated booking-preparation system for the **Hamzabeyli** TIR parking (`tirparklari.com.tr`). It includes a multi-user Telegram bot, console CLI tools, a Playwright-based live booking assistant, and a local Mock site with an `/admin` panel, real-data Proxy, fault injection, and Cloudflare Turnstile support.
 
 ## Module Documentation
@@ -302,3 +309,9 @@ Every `push` to `main` and `pull_request` targeting `main` runs:
 4. `npm test` (`vitest run`)
 5. `docker compose config -q`
 6. `docker build -t tirparklari-monitor:ci .`
+
+---
+
+## License
+
+This project is licensed under the [MIT License](./LICENSE).
