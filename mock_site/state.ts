@@ -235,7 +235,7 @@ export class MockState {
     this.now = opts.now ?? (() => new Date());
     this.seedMode = opts.seed ?? 'default';
     this.config = {
-      daysCount: opts.daysCount ?? 4,
+      daysCount: 4,
       defaultCapacity: opts.defaultCapacity ?? 10,
       holdSeconds: opts.holdSeconds ?? 360,
       fixedOtp: opts.fixedOtp ?? '123456',
@@ -258,7 +258,6 @@ export class MockState {
     patch: Partial<
       Pick<
         MockStateConfig,
-        | 'daysCount'
         | 'holdSeconds'
         | 'fixedOtp'
         | 'otpMode'
@@ -270,11 +269,6 @@ export class MockState {
       >
     >,
   ): MockStateConfig {
-    if (patch.daysCount !== undefined) {
-      if (!Number.isInteger(patch.daysCount) || patch.daysCount < 1 || patch.daysCount > 14) {
-        throw new Error('daysCount: очікується ціле число 1–14.');
-      }
-    }
     if (patch.holdSeconds !== undefined) {
       if (!Number.isInteger(patch.holdSeconds) || patch.holdSeconds < 5 || patch.holdSeconds > 86400) {
         throw new Error('holdSeconds: очікується ціле число 5–86400.');
@@ -315,10 +309,6 @@ export class MockState {
       }
     }
 
-    if (patch.daysCount !== undefined) {
-      this.config.daysCount = patch.daysCount;
-      this.syncWindow();
-    }
     if (patch.holdSeconds !== undefined) this.config.holdSeconds = patch.holdSeconds;
     if (patch.fixedOtp !== undefined) this.config.fixedOtp = patch.fixedOtp.trim();
     if (patch.otpMode !== undefined) this.config.otpMode = patch.otpMode;
@@ -333,6 +323,18 @@ export class MockState {
 
   getWindowDates(): string[] {
     return fallbackDates(this.config.daysCount, [], this.now());
+  }
+
+  getPastCutoffMinutes(date: string): number {
+    const now = this.now();
+    const today = istanbulDate(now);
+    if (date < today) return 1440;
+    if (date === today) return istanbulClockMinutes(now);
+    return -1;
+  }
+
+  isSlotPast(date: string, baslangicDakika: number): boolean {
+    return baslangicDakika <= this.getPastCutoffMinutes(date);
   }
 
   private createEmptyDay(): MockSlot[] {
@@ -491,6 +493,9 @@ export class MockState {
     if (!window.includes(date)) {
       throw new Error(`Дата ${date} поза активним вікном.`);
     }
+    if (this.isSlotPast(date, baslangicDakika)) {
+      throw new Error('Неможливо запустити спалах для слота, час якого вже минув.');
+    }
     if (!Number.isInteger(durationSec) || durationSec < 1 || durationSec > 600) {
       throw new Error('durationSec: очікується ціле число 1–600.');
     }
@@ -573,11 +578,10 @@ export class MockState {
       };
     }
 
-    const today = istanbulDate(now);
-    const floor = date === today ? istanbulClockMinutes(now) : -1;
+    const cutoff = this.getPastCutoffMinutes(date);
     const rawSlots = this.days.get(date)!;
     const dilimler = rawSlots.map((slot) => {
-      if (date === today && slot.baslangicDakika <= floor) {
+      if (slot.baslangicDakika <= cutoff) {
         return { ...slot, kalan: 0, acik: false, kapali: false };
       }
       return { ...slot };
@@ -608,6 +612,7 @@ export class MockState {
     patch: Partial<Pick<MockSlot, 'kalan' | 'acik' | 'kapali' | 'kapasite'>>,
   ): MockSlot | undefined {
     this.syncWindow();
+    if (this.isSlotPast(date, baslangicDakika)) return undefined;
     const slots = this.days.get(date);
     const slot = slots?.find((s) => s.baslangicDakika === baslangicDakika);
     if (!slot) return undefined;
@@ -788,7 +793,7 @@ export class MockState {
     if (!Number.isInteger(dakika) || dakika < 0 || dakika >= 1440 || dakika % SLOT_MINUTES !== 0) {
       return this.errorResponse(400, 'invalid_slot', 'Оберіть коректний часовий інтервал.');
     }
-    if (gun === istanbulDate(now) && dakika <= istanbulClockMinutes(now)) {
+    if (this.isSlotPast(gun, dakika)) {
       return this.errorResponse(409, 'slot_expired', 'Обраний часовий інтервал уже минув.');
     }
 
@@ -851,9 +856,10 @@ export class MockState {
         return this.errorResponse(400, 'validation_error', 'Номер телефону не відповідає обраній країні.', { alan: 'inPhone' });
       }
       nationalPhone = String(parsedPhone.nationalNumber);
-      if (!uyarilarOnaylandi) {
-        return this.errorResponse(400, 'validation_error', 'Потрібно погодитися з правилами TIR-парку.', { alan: 'inUyari' });
-      }
+    }
+
+    if (!uyarilarOnaylandi) {
+      return this.errorResponse(400, 'validation_error', 'Потрібно погодитися з правилами TIR-парку.', { alan: 'inUyari' });
     }
 
     let slot: MockSlot | undefined;

@@ -12,22 +12,22 @@ const snap=(slots:Slot[], dates=[date], failed:string[]=[]):Snapshot=>{const obs
 describe('Термінальний знімок',()=>{
   it('показує лише вільні дати, сортовані інтервали та суму місць',()=>{
     const result=render(snap([b,busy,a],['2026-11-04',date]),now,true);
-    expect(result).toContain('05.11.2026 — є вільні місця (5)'); expect(result).not.toContain('04.11.2026'); expect(result).not.toContain('18:00–18:30');
-    expect(result.indexOf('17:00–17:30')).toBeLessThan(result.indexOf('23:30–24:00'));
-    expect([1,2,5,11,21,22,111].map(placeWord)).toEqual(['місце','місця','місць','місць','місце','місця','місць']);
+    expect(result).toContain('05.11.2026 - available spots (5)'); expect(result).not.toContain('04.11.2026'); expect(result).not.toContain('18:00-18:30');
+    expect(result.indexOf('17:00-17:30')).toBeLessThan(result.indexOf('23:30-24:00'));
+    expect([1,2,5,11,21,22,111].map(placeWord)).toEqual(['spot','spots','spots','spots','spots','spots','spots']);
   });
   it('виводить одне повідомлення при повній відсутності та попереджає про часткову',()=>{
-    expect(render(snap([busy]),now,true)).toBe('Вільних місць немає.');
+    expect(render(snap([busy]),now,true)).toBe('No available spots.');
     const partial=render(snap([busy], [date], ['2026-11-04']),now,true);
-    expect(partial).toContain('перевірка неповна'); expect(partial).not.toContain('Вільних місць немає.');
-    expect(render(snap([{...a,acik:false}]),now,true)).toContain('перевірка неповна');
+    expect(partial).toContain('check is incomplete'); expect(partial).not.toContain('No available spots.');
+    expect(render(snap([{...a,acik:false}]),now,true)).toContain('check is incomplete');
   });
   it('початковий вивід не залежить від старого стану, а однакові відповіді не друкуються повторно',()=>{
     const state:State={version:1,slots:{}};
     update(state,'hamzabeyli',date,[a],()=>{});
     expect(update(state,'hamzabeyli',date,[a],()=>{})[0].type).toBe('AVAILABLE_UNCHANGED');
     expect(compare(undefined,snap([a])).changed).toBe(true);
-    expect(render(snap([a]),now,true)).toContain('17:00–17:30');
+    expect(render(snap([a]),now,true)).toContain('17:00-17:30');
     expect(compare(snap([a]),snap([a])).changed).toBe(false);
   });
   it('розрізняє збільшення, зменшення, появу, зникнення та повернення',()=>{
@@ -36,7 +36,7 @@ describe('Термінальний знімок',()=>{
       const old=snap([slot('17:00','17:30',before)]), current=snap([slot('17:00','17:30',after)]), result=compare(old,current);
       expect(result.changed).toBe(true); expect(result.changes[0]).toMatchObject({before,after});
       const text=render(current,now,false,undefined,result.changes);
-      expect(text.includes('ДОДАТКОВІ МІСЦЯ')).toBe(before>0 && after>before);
+      expect(text.includes('ADDITIONAL SPOTS AVAILABLE')).toBe(before>0 && after>before);
     }
   });
   it('не робить висновок про зміну після помилки або невідомого стану',()=>{
@@ -48,7 +48,7 @@ describe('Термінальний знімок',()=>{
   it('вважає відсутній у відповіді інтервал невідомим, а не зайнятим',()=>{
     const before=snap([a]), after=snap([]);
     expect(markMissing(before,after,now)).toHaveLength(1); expect(after.incomplete).toBe(true);
-    expect(compare(before,after).changes).toEqual([]); expect(render(after,now,false)).toContain('перевірка неповна');
+    expect(compare(before,after).changes).toEqual([]); expect(render(after,now,false)).toContain('check is incomplete');
   });
   it('оновлює вікно дат і не показує інтервал, що вже почався',()=>{
     expect(fallbackDates(4,[],new Date('2026-11-02T20:59:59Z'))).toEqual(['2026-11-02','2026-11-03','2026-11-04','2026-11-05']);
@@ -73,10 +73,10 @@ describe('Вибір періоду',()=>{
   });
   it('знаходить перетини для короткого та широкого періодів',()=>{
     const slots=[slot('13:30','14:00',1),slot('14:00','14:30',1),slot('20:00','20:30',2),slot('21:30','22:00',1),slot('22:00','22:30',1)];
-    const find=(period:string)=>observations(date,slots,now,parsePeriod(date,period)).map(o=>`${o.slot.baslangic}–${o.slot.bitis}`);
-    expect(find('20:01-20:02')).toEqual(['20:00–20:30']);
-    expect(find('14:01-21:45')).toEqual(['14:00–14:30','20:00–20:30','21:30–22:00']);
-    expect(find('14:00-14:30')).toEqual(['14:00–14:30']);
+    const find=(period:string)=>observations(date,slots,now,parsePeriod(date,period)).map(o=>`${o.slot.baslangic}-${o.slot.bitis}`);
+    expect(find('20:01-20:02')).toEqual(['20:00-20:30']);
+    expect(find('14:01-21:45')).toEqual(['14:00-14:30','20:00-20:30','21:30-22:00']);
+    expect(find('14:00-14:30')).toEqual(['14:00-14:30']);
     expect(observations(date,[b],now,parsePeriod(date,'23:59-24:00'))).toHaveLength(1);
   });
 });

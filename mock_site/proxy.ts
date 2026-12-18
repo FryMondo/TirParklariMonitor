@@ -1,5 +1,6 @@
-import { formatIsoIstanbul, type Logger } from '../src/logger.js';
+import { formatErrorDetail, formatIsoIstanbul, type Logger } from '../src/logger.js';
 import { parseResponse } from '../src/model.js';
+import { integer } from '../src/poll-config.js';
 import type { AvailabilityResponse } from './state.js';
 
 export type ProxyStatus = {
@@ -54,9 +55,9 @@ export class RealDataProxy {
     this.realBaseUrl = (opts.realBaseUrl ?? DEFAULT_REAL_BASE_URL).trim().replace(/\/+$/, '');
     this.intervalSec = opts.intervalSec ?? 10;
     if (!Number.isInteger(this.intervalSec) || this.intervalSec < MIN_INTERVAL_SEC || this.intervalSec > MAX_INTERVAL_SEC) {
-      throw new Error(`proxyIntervalSec: очікується ціле число ${MIN_INTERVAL_SEC}–${MAX_INTERVAL_SEC}.`);
+      throw new Error(`proxyIntervalSec: expected an integer between ${MIN_INTERVAL_SEC} and ${MAX_INTERVAL_SEC}.`);
     }
-    this.timeoutMs = opts.timeoutMs ?? 10_000;
+    this.timeoutMs = opts.timeoutMs ?? integer(process.env, 'REQUEST_TIMEOUT_SECONDS', 10, 1, 300) * 1000;
     this.fetchImpl = opts.fetchImpl ?? fetch;
     this.now = opts.now ?? (() => new Date());
     this.logger = opts.logger;
@@ -68,7 +69,7 @@ export class RealDataProxy {
 
   setIntervalSec(sec: number): void {
     if (!Number.isInteger(sec) || sec < MIN_INTERVAL_SEC || sec > MAX_INTERVAL_SEC) {
-      throw new Error(`proxyIntervalSec: очікується ціле число ${MIN_INTERVAL_SEC}–${MAX_INTERVAL_SEC}.`);
+      throw new Error(`proxyIntervalSec: expected an integer between ${MIN_INTERVAL_SEC} and ${MAX_INTERVAL_SEC}.`);
     }
     this.intervalSec = sec;
   }
@@ -129,12 +130,14 @@ export class RealDataProxy {
         signal: AbortSignal.timeout(this.timeoutMs),
       });
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Мережева помилка';
+      const isTimeout = err instanceof Error && (err.name === 'TimeoutError' || err.name === 'AbortError');
+      const detail = formatErrorDetail(err);
+      const msg = isTimeout ? `Request timeout after ${Math.round(this.timeoutMs / 1000)}s (${detail})` : detail;
       this.lastStatus = 0;
       this.lastOk = false;
       this.lastError = msg;
-      this.logger?.warn('mock', `[proxy] Запит до реального сайту (${date}) завершився помилкою: ${msg}`);
-      throw err instanceof Error ? err : new Error(msg);
+      this.logger?.warn('mock', `[proxy] Real site request failed (${date}): ${msg}`);
+      throw new Error(msg, { cause: err });
     }
 
     this.lastStatus = response.status;
@@ -143,17 +146,17 @@ export class RealDataProxy {
       const msg = `HTTP ${response.status}`;
       this.lastOk = false;
       this.lastError = msg;
-      this.logger?.warn('mock', `[proxy] Реальний сайт (${date}) відповів ${msg}`);
+      this.logger?.warn('mock', `[proxy] Real site (${date}) returned ${msg}`);
       throw new Error(msg);
     }
 
     const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
     if (!contentType.includes('application/json')) {
       await response.body?.cancel().catch(() => {});
-      const msg = `Очікувався JSON, отримано ${contentType || 'невідомий Content-Type'}`;
+      const msg = `Expected JSON, got ${contentType || 'unknown Content-Type'}`;
       this.lastOk = false;
       this.lastError = msg;
-      this.logger?.warn('mock', `[proxy] Реальний сайт (${date}): ${msg}`);
+      this.logger?.warn('mock', `[proxy] Real site (${date}): ${msg}`);
       throw new Error(msg);
     }
 
@@ -161,10 +164,10 @@ export class RealDataProxy {
     try {
       raw = await response.json();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Некоректний JSON';
+      const msg = err instanceof Error ? err.message : 'Invalid JSON';
       this.lastOk = false;
       this.lastError = msg;
-      this.logger?.warn('mock', `[proxy] Реальний сайт (${date}) повернув некоректний JSON: ${msg}`);
+      this.logger?.warn('mock', `[proxy] Real site (${date}) returned invalid JSON: ${msg}`);
       throw new Error(msg);
     }
 
@@ -172,10 +175,10 @@ export class RealDataProxy {
     try {
       parsed = parseResponse(raw, date);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Помилка валідації схеми';
+      const msg = err instanceof Error ? err.message : 'Schema validation failed';
       this.lastOk = false;
       this.lastError = msg;
-      this.logger?.warn('mock', `[proxy] Реальний сайт (${date}) не пройшов схему: ${msg}`);
+      this.logger?.warn('mock', `[proxy] Real site (${date}) failed schema validation: ${msg}`);
       throw new Error(msg);
     }
 
@@ -196,7 +199,7 @@ export class RealDataProxy {
     });
     this.lastOk = true;
     this.lastError = null;
-    this.logger?.info('mock', `[proxy] Оновлено реальні дані ${date}: free=${normalized.gunAlinabilir}`);
+    this.logger?.info('mock', `[proxy] Refreshed real data ${date}: free=${normalized.gunAlinabilir}`);
     return normalized;
   }
 
@@ -212,7 +215,7 @@ export class RealDataProxy {
         const data = await this.getAvailability(date, { force: true });
         days.set(date, data);
       } catch (err) {
-        errors[date] = err instanceof Error ? err.message : String(err);
+        errors[date] = formatErrorDetail(err);
       }
     }
 

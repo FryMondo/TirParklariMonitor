@@ -5,12 +5,6 @@ const savedSlot = z.object({ status: z.enum(['AVAILABLE','OCCUPIED']), count: z.
 export const stateSchema = z.object({ version: z.literal(1), slots: z.record(z.string(), savedSlot) });
 export type State = z.infer<typeof stateSchema>;
 export type Event = { type: 'AVAILABLE_NEW'|'AVAILABLE_RETURNED'|'AVAILABLE_UNCHANGED'|'AVAILABLE_GONE'; slot: Slot };
-function intervalWord(n: number): string {
-  const a = n % 100;
-  const b = n % 10;
-  return a >= 11 && a <= 14 ? 'інтервалів' : b === 1 ? 'інтервал' : b >= 2 && b <= 4 ? 'інтервали' : 'інтервалів';
-}
-
 export function update(
   state: State,
   park: string,
@@ -25,20 +19,20 @@ export function update(
     const status = classify(slot), key = `${park}|${date}|${slot.baslangic}|${slot.bitis}`, old = state.slots[key];
     if (status === 'UNKNOWN') {
       unknownCount++;
-      debugLog?.(`Невідомий стан ${date} ${slot.baslangic}–${slot.bitis}: kalan=${slot.kalan}, acik=${slot.acik}, kapali=${slot.kapali}`);
+      debugLog?.(`Unknown state ${date} ${slot.baslangic}-${slot.bitis}: kalan=${slot.kalan}, acik=${slot.acik}, kapali=${slot.kapali}`);
       continue;
     }
     if (status === 'AVAILABLE') {
       const type = old?.status === 'AVAILABLE' ? 'AVAILABLE_UNCHANGED' : old?.everAvailable ? 'AVAILABLE_RETURNED' : 'AVAILABLE_NEW';
       events.push({ type, slot });
       if (old?.status === 'AVAILABLE' && old.count !== slot.kalan) {
-        log(`${date} ${slot.baslangic}–${slot.bitis}: кількість змінилася (${old.count} → ${slot.kalan}).`);
+        log(`${date} ${slot.baslangic}-${slot.bitis}: spots changed (${old.count} -> ${slot.kalan}).`);
       }
     } else if (old?.status === 'AVAILABLE') events.push({ type: 'AVAILABLE_GONE', slot });
     state.slots[key] = { status, count: slot.kalan, everAvailable: status === 'AVAILABLE' || !!old?.everAvailable };
   }
   if (unknownCount > 0) {
-    log(`${date}: пропущено ${unknownCount} ${intervalWord(unknownCount)} у невідомому стані (подробиці в DEBUG).`);
+    log(`${date}: skipped ${unknownCount} ${unknownCount === 1 ? 'slot' : 'slots'} in unknown state (see DEBUG for details).`);
   }
   return events;
 }

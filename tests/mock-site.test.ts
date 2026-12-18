@@ -83,6 +83,20 @@ describe('mock_site', () => {
     const html = await pageRes.text();
     expect(calendarDates(html)).toEqual(handle.state.getWindowDates());
 
+    // Stage 6.5: cleaned main page UI + mandatory #inUyari + clickable Tır Parkları link
+    expect(html).not.toContain('TOBB · GTI');
+    expect(html).not.toContain('btnAdminDrawer');
+    expect(html).not.toContain('adminDrawer');
+    expect(html).not.toContain('langMenu');
+    expect(html).not.toContain('countrySearch');
+    expect(html).not.toContain('kanalSms');
+    expect(html).not.toContain('Важливі правила TIR-парку Hamzabeyli');
+    expect(html).not.toContain('Час очікування');
+    expect(html).not.toContain('Пошук транспортного засобу');
+    expect(html).toContain('href="/randevu/al?park=hamzabeyli&amp;lang=uk"');
+    expect(html).toContain('href="/admin"');
+    expect(html).toContain('id="inUyari"');
+
     const cssRes = await fetch(`${url}/css/site.css`);
     expect(cssRes.status).toBe(200);
     expect(cssRes.headers.get('content-type')).toContain('text/css');

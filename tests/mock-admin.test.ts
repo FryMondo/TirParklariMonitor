@@ -5,7 +5,11 @@ import { MockState } from '../mock_site/state.js';
 import { RealDataProxy } from '../mock_site/proxy.js';
 import { TURNSTILE_TEST_KEYS, TurnstileService } from '../mock_site/turnstile.js';
 import { fetchDate, HttpError } from '../src/http.js';
+import { Logger } from '../src/logger.js';
 import { classify } from '../src/model.js';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 const handles: MockServerHandle[] = [];
 
@@ -153,6 +157,19 @@ describe('mock_site admin, proxy, faults and turnstile', () => {
       body: JSON.stringify({ validationEnabled: false, otpMode: 'random' }),
     });
 
+    // Even in relaxed mode, uyarilarOnaylandi=false must be rejected
+    const relaxedMissingUyari = await fetch(`${url}/randevu/al?handler=Baslat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        RequestVerificationToken: csrf,
+        'X-Turnstile': 'mock-local-token',
+      },
+      body: JSON.stringify({ gun: day1, dilimBaslangicDakika: 900, uyarilarOnaylandi: false }),
+    });
+    expect(relaxedMissingUyari.status).toBe(400);
+    expect(((await relaxedMissingUyari.json()) as { alan?: string }).alan).toBe('inUyari');
+
     const relaxedOk = await fetch(`${url}/randevu/al?handler=Baslat`, {
       method: 'POST',
       headers: {
@@ -160,7 +177,7 @@ describe('mock_site admin, proxy, faults and turnstile', () => {
         RequestVerificationToken: csrf,
         'X-Turnstile': 'mock-local-token',
       },
-      body: JSON.stringify({ gun: day1, dilimBaslangicDakika: 900 }),
+      body: JSON.stringify({ gun: day1, dilimBaslangicDakika: 900, uyarilarOnaylandi: true }),
     });
     expect(relaxedOk.status).toBe(200);
     const { otpId } = (await relaxedOk.json()) as { otpId: string };
@@ -186,7 +203,7 @@ describe('mock_site admin, proxy, faults and turnstile', () => {
         RequestVerificationToken: csrf,
         'X-Turnstile': 'mock-local-token',
       },
-      body: JSON.stringify({ gun: day1, dilimBaslangicDakika: 900 }),
+      body: JSON.stringify({ gun: day1, dilimBaslangicDakika: 900, uyarilarOnaylandi: true }),
     });
     const { otpId: otpId2 } = (await relaxedOk2.json()) as { otpId: string };
     const adminState2 = (await (await fetch(`${url}/admin/api/state`)).json()) as {
@@ -312,7 +329,7 @@ describe('mock_site admin, proxy, faults and turnstile', () => {
         RequestVerificationToken: csrf,
         'X-Turnstile': 'mock-local-token',
       },
-      body: JSON.stringify({ gun: day1, dilimBaslangicDakika: 900 }),
+      body: JSON.stringify({ gun: day1, dilimBaslangicDakika: 900, uyarilarOnaylandi: true }),
     });
     expect(holdRes.status).toBe(200);
     const afterLocalHold = await (await fetch(`${url}/api/v1/randevu/musaitlik/hamzabeyli?gun=${day1}`)).json();
@@ -434,7 +451,7 @@ describe('mock_site admin, proxy, faults and turnstile', () => {
           RequestVerificationToken: csrf,
           'X-Turnstile': token,
         },
-        body: JSON.stringify({ gun: day1, dilimBaslangicDakika: 900 }),
+        body: JSON.stringify({ gun: day1, dilimBaslangicDakika: 900, uyarilarOnaylandi: true }),
       });
 
     // 1. off
@@ -477,78 +494,152 @@ describe('mock_site admin, proxy, faults and turnstile', () => {
     expect(noKeysRes.errorCodes).toContain('missing-custom-keys');
   });
 
-  it('працює у Playwright: висувна адмін-панель, клік-редагування слотів, спрощена валідація та /admin', async () => {
-    const { handle, url } = await startTestServer();
+  it('розгортає err.cause у RealDataProxy і не логує зміни минулих слотів', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'mock-proxy-cause-'));
+    try {
+      const logger = new Logger({ dir, level: 'info' });
+      const tlsProxy = new RealDataProxy({
+        fetchImpl: async () => {
+          throw new TypeError('fetch failed', {
+            cause: Object.assign(new Error('unable to verify the first certificate'), {
+              code: 'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+            }),
+          });
+        },
+        logger,
+      });
+      await expect(tlsProxy.getAvailability('2026-12-18')).rejects.toThrow(
+        'UNABLE_TO_VERIFY_LEAF_SIGNATURE: unable to verify the first certificate',
+      );
+      expect(tlsProxy.getStatus().lastError).toContain('UNABLE_TO_VERIFY_LEAF_SIGNATURE');
+
+      const timeoutProxy = new RealDataProxy({
+        timeoutMs: 2000,
+        fetchImpl: async () => {
+          throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+        },
+        logger,
+      });
+      await expect(timeoutProxy.getAvailability('2026-12-18')).rejects.toThrow('Request timeout after 2s');
+
+      // Past slot rejection returns 409 without logging
+      const now = new Date('2026-12-16T10:00:00+03:00'); // 600 min
+      const { url } = await startTestServer({ now: () => now, logger });
+      const day0 = '2026-12-16';
+      const beforeLog = readFileSync(join(dir, 'monitor.log'), 'utf8');
+      const pastSlotRes = await fetch(`${url}/admin/api/slot`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: day0, baslangicDakika: 300, kalan: 2, acik: true, kapali: false }),
+      });
+      expect(pastSlotRes.status).toBe(409);
+      expect(((await pastSlotRes.json()) as { hata: string }).hata).toBe('slot_expired');
+      const afterLog = readFileSync(join(dir, 'monitor.log'), 'utf8');
+      expect(afterLog).toBe(beforeLog);
+
+      const pastFlashRes = await fetch(`${url}/admin/api/day/preset`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ date: day0, action: 'flash_slot', baslangicDakika: 300, durationSec: 5, kalan: 2 }),
+      });
+      expect(pastFlashRes.status).toBe(400);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('працює у Playwright: очищена головна сторінка, вкладки /admin, минулі слоти disabled, обовʼязковий #inUyari', async () => {
+    const fixedNow = new Date('2026-12-16T10:00:00+03:00'); // 600 min (10:00 TR)
+    const { handle, url } = await startTestServer({ now: () => fixedNow });
     const day0 = handle.state.getWindowDates()[0];
-    // Ensure slot 23:30 (1410) is occupied initially for deterministic click-edit test
     handle.state.setSlot(day0, 1410, { kalan: 0, acik: false, kapali: false });
 
     const browser = await chromium.launch();
     try {
       const page = await browser.newPage();
+      page.setDefaultTimeout(5000);
       await page.goto(`${url}/randevu/al?park=hamzabeyli&lang=uk`, { waitUntil: 'domcontentloaded' });
       await page.locator('#slotIzgara .slot').first().waitFor();
 
-      // Open slide-out drawer
-      await page.locator('#btnAdminDrawer').click();
-      await page.locator('#adminDrawerBody .admin-grid').waitFor({ state: 'visible' });
+      // Main page cleanup assertions
+      expect(await page.locator('#btnAdminDrawer').count()).toBe(0);
+      expect(await page.locator('#adminDrawer').count()).toBe(0);
+      expect(await page.locator('#langMenu').count()).toBe(0);
+      expect(await page.locator('#countrySearch').count()).toBe(0);
+      expect(await page.locator('#kanalSms').count()).toBe(0);
+      expect(await page.locator('.brand-badge').count()).toBe(0);
 
-      // Enable click-edit mode and switch validation to relaxed
-      await page.locator('#admEditModeToggle').check();
-      await page.locator('#editModeBanner').waitFor({ state: 'visible' });
-      await page.locator('input[name="adminValidation"][value="relaxed"]').check();
+      // Open fullscreen /admin with 6 accessible tabs
+      const adminPage = await browser.newPage();
+      adminPage.setDefaultTimeout(5000);
+      await adminPage.goto(`${url}/admin`, { waitUntil: 'domcontentloaded' });
+      expect(await adminPage.locator('#adminTabs [role="tab"]').count()).toBe(6);
 
-      // Close drawer to interact cleanly with slots
-      await page.locator('#btnAdminDrawerClose').click();
+      // Switch to Tab 2: Slots
+      await adminPage.locator('[data-admin-tab="slots"]').click();
+      await adminPage.locator('#admin-panel-slots .admin-slot-grid').waitFor({ state: 'visible' });
+      expect(await adminPage.locator('#admDaysCount').count()).toBe(0);
+      expect(await adminPage.locator('.admin-details').count()).toBe(0);
 
-      const expectSlotText = async (min: number, expectedText: string) => {
-        await page.waitForFunction(
-          ({ m, txt }) => {
-            const el = document.querySelector(`#slotIzgara .slot[data-dakika="${m}"] .slot-yer`);
-            return el?.textContent?.trim() === txt;
-          },
-          { m: min, txt: expectedText },
-          { timeout: 5000 },
-        );
-      };
+      // Flash fields have explicit labels
+      expect(await adminPage.locator('label[for="admFlashSlot"]').innerText()).toBe('Час / інтервал');
+      expect(await adminPage.locator('label[for="admFlashSec"]').innerText()).toBe('Тривалість (с)');
+      expect(await adminPage.locator('label[for="admFlashKalan"]').innerText()).toBe('Кількість місць');
 
+      // Past slot (05:00 = 300 min <= 600) is disabled with "Час минув"
+      const pastBtn = adminPage.locator('#admin-panel-slots .admin-slot-btn[data-slot-min="300"]');
+      expect(await pastBtn.isDisabled()).toBe(true);
+      expect(await pastBtn.locator('.admin-slot-val').innerText()).toBe('Час минув');
+
+      // Future slot (23:30 = 1410 min) cycles 0 -> 2 -> 5, Shift+click -> 0, then 2
+      const futureBtn = adminPage.locator('#admin-panel-slots .admin-slot-btn[data-slot-min="1410"]');
+      await futureBtn.click();
+      await adminPage.waitForFunction(
+        () => document.querySelector('#admin-panel-slots .admin-slot-btn[data-slot-min="1410"] .admin-slot-val')?.textContent === '2 м.',
+      );
+      await futureBtn.click();
+      await adminPage.waitForFunction(
+        () => document.querySelector('#admin-panel-slots .admin-slot-btn[data-slot-min="1410"] .admin-slot-val')?.textContent === '5 м.',
+      );
+      await futureBtn.click({ modifiers: ['Shift'] });
+      await adminPage.waitForFunction(
+        () => document.querySelector('#admin-panel-slots .admin-slot-btn[data-slot-min="1410"] .admin-slot-val')?.textContent === '0 м.',
+      );
+      await futureBtn.click();
+      await adminPage.waitForFunction(
+        () => document.querySelector('#admin-panel-slots .admin-slot-btn[data-slot-min="1410"] .admin-slot-val')?.textContent === '2 м.',
+      );
+
+      // Switch to Tab 3: Validation -> relaxed
+      await adminPage.locator('[data-admin-tab="validation"]').click();
+      await adminPage.locator('input[name="adminValidation"][value="relaxed"]').check();
+      await adminPage.waitForFunction(
+        () => document.querySelector('#adminFeedback')?.textContent?.includes('Спрощено'),
+      );
+
+      // Back on booking page: refresh, select 23:30, verify #inUyari is still mandatory in relaxed mode
+      await page.evaluate(async () => {
+        await (window as unknown as { MockRandevu: { syncRuntime: () => Promise<void>; refreshAvailability: () => Promise<void> } }).MockRandevu.syncRuntime();
+        await (window as unknown as { MockRandevu: { refreshAvailability: () => Promise<void> } }).MockRandevu.refreshAvailability();
+      });
       const slotBtn = page.locator('#slotIzgara .slot[data-dakika="1410"]');
-      // Click cycles 0 -> 2 -> 5, Shift+Click -> 0
-      await slotBtn.click();
-      await expectSlotText(1410, '2 місць');
-      expect(await slotBtn.getAttribute('aria-pressed')).toBe('false');
-
-      await slotBtn.click();
-      await expectSlotText(1410, '5 місць');
-
-      await slotBtn.click({ modifiers: ['Shift'] });
-      await expectSlotText(1410, 'Зайнято');
-
-      // Leave 2 slots open, turn off edit mode, select slot, submit with empty form (relaxed)
-      await slotBtn.click();
-      await expectSlotText(1410, '2 місць');
-
-      await page.locator('#btnAdminDrawer').click();
-      await page.locator('#admEditModeToggle').uncheck();
-      await page.locator('#btnAdminDrawerClose').click();
-
       await slotBtn.click();
       expect(await slotBtn.getAttribute('aria-pressed')).toBe('true');
-      await page.locator('#btnGonder').click();
 
+      await page.locator('#btnGonder').click();
+      await page.locator('#formHata').waitFor({ state: 'visible' });
+      expect(await page.locator('#viewOtp').isVisible()).toBe(false);
+
+      await page.locator('#inUyari').check();
+      await page.locator('#btnGonder').click();
       await page.locator('#viewOtp').waitFor({ state: 'visible' });
 
-      // Open drawer and verify active hold with OTP badge is shown
-      await page.locator('#btnAdminDrawer').click();
-      await page.locator('#adminDrawerBody .otp-code-badge').waitFor({ state: 'visible' });
-      const otpBadgeText = await page.locator('#adminDrawerBody .otp-code-badge').first().innerText();
-      expect(otpBadgeText).toBe('123456');
+      // On /admin Tab 6: verify active hold with OTP badge 123456
+      await adminPage.locator('[data-admin-tab="holds"]').click();
+      await adminPage.locator('#btnAdminRefresh').click();
+      await adminPage.locator('#admin-panel-holds .otp-code-badge').waitFor({ state: 'visible' });
+      expect(await adminPage.locator('#admin-panel-holds .otp-code-badge').first().innerText()).toBe('123456');
 
-      // Fullscreen /admin page
-      const adminPage = await browser.newPage();
-      await adminPage.goto(`${url}/admin`, { waitUntil: 'domcontentloaded' });
-      await adminPage.locator('#adminPageBody .admin-slot-grid').waitFor({ state: 'visible' });
-      expect(await adminPage.locator('#adminPageBody .admin-section').count()).toBe(6);
       await adminPage.close();
     } finally {
       await browser.close();

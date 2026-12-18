@@ -11,8 +11,7 @@
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="brand-badge" aria-hidden="true">TOBB · GTI</span>
-        <span class="brand-title">Tır Parkları</span>
+        <a class="brand-title brand-link" href="/randevu/al?park=hamzabeyli&amp;lang=uk">Tır Parkları</a>
         <span class="mock-pill">АДМІН-ПАНЕЛЬ MOCK</span>
         <span id="adminHeaderStatus" class="status-pill">Mock-дані</span>
       </div>
@@ -30,8 +29,26 @@
         <p class="page-desc">Джерело даних (Mock / Proxy), слоти, спалахи, валідація, збої та Cloudflare Turnstile</p>
       </div>
     </div>
-    <div id="adminPageBody">
-      <p class="slot-durum">Завантаження стану адмін-панелі...</p>
+    <div id="adminFeedback" role="status" hidden></div>
+
+    <div id="adminTabs" class="admin-tabs" role="tablist" focusgroup="tablist nomemory" aria-label="Розділи адмін-панелі">
+      <button type="button" role="tab" id="admin-tab-proxy" class="admin-tab" data-admin-tab="proxy" aria-selected="true" tabindex="0" focusgroupstart>1. Джерело даних і Proxy</button>
+      <button type="button" role="tab" id="admin-tab-slots" class="admin-tab" data-admin-tab="slots" aria-selected="false" tabindex="-1">2. Керування днями та слотами</button>
+      <button type="button" role="tab" id="admin-tab-validation" class="admin-tab" data-admin-tab="validation" aria-selected="false" tabindex="-1">3. Валідація, утримання та OTP</button>
+      <button type="button" role="tab" id="admin-tab-turnstile" class="admin-tab" data-admin-tab="turnstile" aria-selected="false" tabindex="-1">4. Cloudflare Turnstile</button>
+      <button type="button" role="tab" id="admin-tab-faults" class="admin-tab" data-admin-tab="faults" aria-selected="false" tabindex="-1">5. Симулятор збоїв</button>
+      <button type="button" role="tab" id="admin-tab-holds" class="admin-tab" data-admin-tab="holds" aria-selected="false" tabindex="-1">6. Активні утримання та бронювання</button>
+    </div>
+
+    <div id="adminPageBody" class="admin-panels">
+      <section role="tabpanel" id="admin-panel-proxy" class="admin-panel" data-admin-panel="proxy" aria-labelledby="admin-tab-proxy">
+        <div class="card"><p class="slot-durum">Завантаження стану адмін-панелі...</p></div>
+      </section>
+      <section role="tabpanel" id="admin-panel-slots" class="admin-panel" data-admin-panel="slots" aria-labelledby="admin-tab-slots" hidden="until-found"></section>
+      <section role="tabpanel" id="admin-panel-validation" class="admin-panel" data-admin-panel="validation" aria-labelledby="admin-tab-validation" hidden="until-found"></section>
+      <section role="tabpanel" id="admin-panel-turnstile" class="admin-panel" data-admin-panel="turnstile" aria-labelledby="admin-tab-turnstile" hidden="until-found"></section>
+      <section role="tabpanel" id="admin-panel-faults" class="admin-panel" data-admin-panel="faults" aria-labelledby="admin-tab-faults" hidden="until-found"></section>
+      <section role="tabpanel" id="admin-panel-holds" class="admin-panel" data-admin-panel="holds" aria-labelledby="admin-tab-holds" hidden="until-found"></section>
     </div>
   </main>
 

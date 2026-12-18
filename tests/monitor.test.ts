@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi, afterEach } from 'vitest';
 import { readFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -49,7 +49,7 @@ describe('Валідація та переходи',()=>{
     const dir=await mkdtemp(join(tmpdir(),'tir-monitor-')); const path=join(dir,'state.json');
     try { const state=empty(); update(state,'hamzabeyli','2026-11-04',[free],noop); await saveState(state,path);
       expect(update(await loadState(path),'hamzabeyli','2026-11-04',[free],noop)[0].type).toBe('AVAILABLE_UNCHANGED');
-      const {writeFile}=await import('node:fs/promises'); await writeFile(path,'broken'); await expect(loadState(path)).rejects.toThrow('пошкоджений'); expect(await readFile(path,'utf8')).toBe('broken');
+      const {writeFile}=await import('node:fs/promises'); await writeFile(path,'broken'); await expect(loadState(path)).rejects.toThrow('corrupted'); expect(await readFile(path,'utf8')).toBe('broken');
     } finally { await rm(dir,{recursive:true,force:true}); }
   });
 });
@@ -58,15 +58,36 @@ describe('HTTP без мережі',()=>{
   const mock=(body:string,status=200,headers:Record<string,string>={'content-type':'application/json'}) => (async()=>new Response(body,{status,headers})) as typeof fetch;
   it('приймає JSON і відхиляє некоректний JSON',async()=>{
     expect((await fetchDate('2026-11-04',1000,signal,mock(JSON.stringify(fixture)))).gun).toBe('2026-11-04');
-    await expect(fetchDate('2026-11-04',1000,signal,mock('{'))).rejects.toThrow('Некоректний JSON');
+    await expect(fetchDate('2026-11-04',1000,signal,mock('{'))).rejects.toThrow('Invalid JSON');
   });
   it('передає 429 і Retry-After без повторного запиту',async()=>{
     let count=0; const client=(async()=>{count++;return new Response('',{status:429,headers:{'Retry-After':'120'}})}) as typeof fetch;
     try { await fetchDate('2026-11-04',1000,signal,client); throw new Error('очікувалася помилка'); } catch(e) { expect(e).toBeInstanceOf(HttpError); expect((e as HttpError).retryAfterMs).toBe(120000); }
     expect(count).toBe(1); expect(retryAfter('Wed, 21 Oct 2015 07:28:00 GMT',Date.parse('2015-10-21T07:27:00Z'))).toBe(60000);
   });
-  it('показує код причини мережевої помилки',async()=>{
+  it('показує код причини мережевої помилки та підказку ECONNREFUSED лише у Mock-режимі',async()=>{
     const client=(async()=>{throw new TypeError('fetch failed',{cause:Object.assign(new Error('certificate'),{code:'UNABLE_TO_VERIFY_LEAF_SIGNATURE'})})}) as typeof fetch;
     await expect(fetchDate('2026-11-04',1000,signal,client)).rejects.toThrow('UNABLE_TO_VERIFY_LEAF_SIGNATURE');
+
+    const connRefusedClient = (async () => {
+      throw new TypeError('fetch failed', {
+        cause: new AggregateError(
+          [Object.assign(new Error('connect ECONNREFUSED ::1:8787'), { code: 'ECONNREFUSED' })],
+          '',
+        ),
+      });
+    }) as typeof fetch;
+
+    try {
+      vi.stubEnv('IS_REAL', 'false');
+      await expect(fetchDate('2026-11-04', 1000, signal, connRefusedClient)).rejects.toThrow(
+        'Start it with "npm run mock:site" or "docker compose up -d"',
+      );
+
+      vi.stubEnv('IS_REAL', 'true');
+      await expect(fetchDate('2026-11-04', 1000, signal, connRefusedClient)).rejects.not.toThrow('npm run mock:site');
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 });

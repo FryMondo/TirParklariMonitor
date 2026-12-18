@@ -12,7 +12,7 @@
     "booking": "node --use-system-ca --import tsx cli/booking.ts",
     "build": "tsc --noEmit",
     "booking:live": "node --use-system-ca --import tsx cli/live-cli.ts",
-    "mock:site": "node --import tsx mock_site/server.ts",
+    "mock:site": "node --use-system-ca --import tsx mock_site/server.ts",
     "monitoring:resume": "node --import tsx cli/resume.ts",
     "metrics": "node --import tsx cli/metrics-report.ts"
   },

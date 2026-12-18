@@ -33,7 +33,7 @@ function readDate(row: SnapshotRow): StoredDate | undefined {
   if (row.failure !== null) {
     try {
       const f = failureSchema.parse(JSON.parse(row.failure));
-      const message = f.status ? `Попередня перевірка завершилася помилкою (${f.kind}, HTTP ${f.status}).` : `Попередня перевірка завершилася помилкою (${f.kind}).`;
+      const message = f.status ? `Previous check failed (${f.kind}, HTTP ${f.status}).` : `Previous check failed (${f.kind}).`;
       entry.failure = {retryAt: f.retryAt, count: f.count, error: new HttpError(message,f.status,0,false,false,f.kind)};
     } catch { /* Corrupted failure payload: ignore so startup is not blocked. */ }
   }
@@ -66,7 +66,7 @@ export function openRequestState(dir = 'data', options?: OpenRequestStateOptions
     } catch (error) {
       lock.close();
       if ((error as {errcode?: number}).errcode === 5) {
-        throw new RequestStateError('У цій папці вже працює збирач TirParklari. Завершіть його перед запуском іншої команди.');
+        throw new RequestStateError('Another TirParklari collector is already running in this directory. Stop it before starting another command.');
       }
       throw error;
     }
@@ -97,7 +97,7 @@ export function openRequestState(dir = 'data', options?: OpenRequestStateOptions
         const row = state.prepare('SELECT value FROM tir_pause WHERE id=1').get() as {value:string} | undefined;
         if (!row) return undefined;
         try { return pauseSchema.parse(JSON.parse(row.value)); }
-        catch { throw new RequestStateError('Стан паузи TirParklari пошкоджено. Збирач зупинено.'); }
+        catch { throw new RequestStateError('TirParklari pause state is corrupted. Collector stopped.'); }
       },
       save(pause: Pause | undefined) {
         if (pause) state.prepare('INSERT INTO tir_pause VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET value=excluded.value').run(JSON.stringify(pause));
@@ -116,7 +116,7 @@ export function openRequestState(dir = 'data', options?: OpenRequestStateOptions
             const rows = state.prepare('SELECT date,snapshot,last_attempt_at,completed_at,failure FROM availability_snapshots WHERE park=?').all(park) as SnapshotRow[];
             return {lastStart: guard ? time.parse(guard.last_start) : undefined, dates: rows.map(readDate).filter(row=>row!==undefined), recoveredInFlight};
           } catch {
-            throw new RequestStateError('TirParklari: не вдалося відновити дедлайни запитів. Збирач заблоковано.');
+            throw new RequestStateError('TirParklari: failed to restore request deadlines. Collector blocked.');
           }
         },
         begin(at) {

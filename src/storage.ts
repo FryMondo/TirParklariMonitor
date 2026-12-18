@@ -4,7 +4,7 @@ import { stateSchema, type State } from './core.js';
 export async function loadState(path = 'data/state.json'): Promise<State> {
   let content: string;
   try { content = await readFile(path,'utf8'); } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return {version:1,slots:{}}; throw e; }
-  try { return stateSchema.parse(JSON.parse(content)); } catch (e) { throw new Error(`Файл стану ${path} пошкоджений або має невідомий формат; зупинка без перезапису: ${String(e)}`); }
+  try { return stateSchema.parse(JSON.parse(content)); } catch (e) { throw new Error(`State file ${path} is corrupted or has an unknown format; stopping without overwriting: ${String(e)}`); }
 }
 export async function saveState(state: State, path = 'data/state.json'): Promise<void> {
   const { dirname } = await import('node:path'); await mkdir(dirname(path),{recursive:true});

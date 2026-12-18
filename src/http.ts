@@ -1,5 +1,6 @@
 import { parseResponse } from './model.js';
-import { availabilityUrl } from './config.js';
+import { availabilityUrl, getTargetBaseUrl, isReal } from './config.js';
+import { extractErrorCode } from './logger.js';
 
 export type ErrorKind = 'rate_limit' | 'unauthorized' | 'forbidden' | 'server' | 'http' | 'tls' | 'timeout' | 'network' | 'html' | 'content_type' | 'json' | 'validation';
 export class HttpError extends Error {
@@ -29,12 +30,22 @@ export async function fetchDate(date: string, timeoutMs: number, signal: AbortSi
   try { response = await client(url, { redirect:'manual', signal: AbortSignal.any([signal, timeoutSignal]), headers: { accept:'application/json' } }); }
   catch (e) {
     if (signal.aborted) throw e;
-    const cause = e instanceof Error ? e.cause : undefined;
-    const code = typeof cause === 'object' && cause !== null && 'code' in cause && typeof cause.code === 'string' && /^[A-Z0-9_]+$/.test(cause.code) ? cause.code : undefined;
+    const code = extractErrorCode(e);
     const timeout = timeoutSignal.aborted || (e instanceof Error && e.name === 'TimeoutError');
-    const detail = timeout ? 'таймаут запиту' : code ? `код ${code}` : 'подробиці відсутні';
+    const detail = timeout ? 'request timeout' : code ? `code ${code}` : 'no details';
     const certificateError = code !== undefined && (certificateCodes.has(code) || /^(ERR_TLS_|ERR_SSL_)/.test(code));
-    throw new HttpError(`Мережева помилка (${detail})`,0,0,!certificateError,certificateError,certificateError?'tls':timeout?'timeout':'network');
+    const mockHint =
+      code === 'ECONNREFUSED' && !isReal()
+        ? ` - local mock_site at ${getTargetBaseUrl()} is not running. Start it with "npm run mock:site" or "docker compose up -d"`
+        : '';
+    throw new HttpError(
+      `Network error (${detail})${mockHint}`,
+      0,
+      0,
+      !certificateError,
+      certificateError,
+      certificateError ? 'tls' : timeout ? 'timeout' : 'network',
+    );
   }
   const retryMs = retryAfter(response.headers.get('retry-after'));
   if (!response.ok) {
@@ -44,18 +55,18 @@ export async function fetchDate(date: string, timeoutMs: number, signal: AbortSi
   const contentType = (response.headers.get('content-type') ?? '').toLowerCase();
   if (!contentType.includes('application/json')) {
     await response.body?.cancel().catch(()=>{});
-    throw new HttpError('Відповідь не є JSON. Можлива захисна сторінка.', response.status, retryMs, false, false, contentType.includes('text/html')?'html':'content_type');
+    throw new HttpError('Response is not JSON. Possible protection page.', response.status, retryMs, false, false, contentType.includes('text/html')?'html':'content_type');
   }
   let raw: unknown;
   try { raw = await response.json(); }
   catch(e) {
     signal.throwIfAborted();
-    if (timeoutSignal.aborted) throw new HttpError('Таймаут читання відповіді', response.status, retryMs, true, false, 'timeout');
-    if (e instanceof SyntaxError) throw new HttpError('Некоректний JSON', response.status, retryMs, false, false, 'json');
-    throw new HttpError('Мережева помилка читання відповіді', response.status, retryMs, true, false, 'network');
+    if (timeoutSignal.aborted) throw new HttpError('Response read timeout', response.status, retryMs, true, false, 'timeout');
+    if (e instanceof SyntaxError) throw new HttpError('Invalid JSON', response.status, retryMs, false, false, 'json');
+    throw new HttpError('Network error while reading response', response.status, retryMs, true, false, 'network');
   }
   const validationStart=performance.now();
   try { return {...parseResponse(raw, date), httpStatus: response.status}; }
-  catch { throw new HttpError('Відповідь не відповідає схемі доступності', response.status, retryMs, false, false, 'validation'); }
+  catch { throw new HttpError('Response does not match availability schema', response.status, retryMs, false, false, 'validation'); }
   finally {validationTime?.(performance.now()-validationStart);}
 }

@@ -9,7 +9,7 @@ import { Notifications } from './notifications.js';
 type Draft={step:'DATE'|'PERIOD'|'CONFIRM';date?:string;period?:Period};
 const keyboard=new Keyboard().text('🔍 Перевірити місця').text('🌍 Відстежувати всі дні').row().text('📅 Відстежувати період').text('📋 Мої відстеження').resized();
 function describe(t:Tracking):string {return `${t.type==='GENERAL'?'🌍':'📅'} ${trackingLabel(t)}`;}
-export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMonitor,notifications:Notifications,defaultUrgent:boolean,now:()=>Date=()=>new Date(),schedule:(fn:()=>Promise<void>)=>void=fn=>{void fn().catch((err)=>logger.error('tg_bot',`Помилка циклу або доставки: ${formatError(err)}.`));}):Bot {
+export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMonitor,notifications:Notifications,defaultUrgent:boolean,now:()=>Date=()=>new Date(),schedule:(fn:()=>Promise<void>)=>void=fn=>{void fn().catch((err)=>logger.error('tg_bot',`Cycle or delivery error: ${formatError(err)}.`));}):Bot {
   const drafts=new Map<number,Draft>();
   function user(ctx:Context):number {return repo.userId(ctx.from!.id)!;}
   async function sendLong(ctx:Context,text:string) {for(const part of chunks(text))await ctx.reply(part);}
@@ -82,11 +82,15 @@ export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMoni
     const draft=drafts.get(ctx.from!.id); if(!draft){await menu(ctx);return;}
     try {
       if(draft.step==='DATE') {
-        const date=parseDateInput(ctx.message.text);if(date<istanbulDate(now()))throw new Error('Минула дата недоступна.');
+        let date: string;
+        try { date = parseDateInput(ctx.message.text); } catch { throw new Error('Введіть дійсну дату у форматі DD.MM.YYYY.'); }
+        if(date<istanbulDate(now()))throw new Error('Минула дата недоступна.');
         drafts.set(ctx.from!.id,{step:'PERIOD',date});await ctx.reply('Введіть період HH:mm-HH:mm, наприклад 18:00-24:00.');return;
       }
       if(draft.step==='PERIOD') {
-        const p=parsePeriod(draft.date!,ctx.message.text),today=istanbulDate(now());
+        let p: Period;
+        try { p = parsePeriod(draft.date!,ctx.message.text); } catch { throw new Error('Введіть коректний період у форматі HH:mm-HH:mm (початок має бути раніше завершення).'); }
+        const today=istanbulDate(now());
         if(p.date<today || (p.date===today&&p.end<=clockMinutes(now())))throw new Error('Дата або період уже минули.');
         drafts.set(ctx.from!.id,{step:'CONFIRM',period:p});
         const note=p.date===today&&p.start<=clockMinutes(now())?'\nПеріод уже почався: відстежуються лише інтервали, що ще не почалися.':'';
@@ -94,7 +98,7 @@ export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMoni
       } else await ctx.reply('Підтвердіть створення кнопкою або /cancel.');
     } catch(e) {await ctx.reply(e instanceof Error?e.message:'Некоректне введення.');}
   });
-  bot.catch(err=>{logger.error('tg_bot',`Помилка обробки Telegram update=${err.ctx.update.update_id}: ${formatError(err.error)}.`);});
+  bot.catch(err=>{logger.error('tg_bot',`Error handling Telegram update=${err.ctx.update.update_id}: ${formatError(err.error)}.`);});
   return bot;
 }
 

@@ -4,7 +4,7 @@ import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {chromium} from 'playwright';
-import {Attempt,candidate,fillLive,observe,validate} from '../src/booking/live.js';
+import {Attempt,candidate,fillLive,LiveValidationError,observe,validate} from '../src/booking/live.js';
 import {parseResponse} from '../src/model.js';
 import type {Result} from '../src/request-coordinator.js';
 const date='2026-11-04', now=new Date('2026-11-02T10:00Z');
@@ -14,6 +14,20 @@ const normal={phase:'normal',total:4,steps:0} as const;
 it('validates country, mandatory MRN, catalogue and 24:00',()=>{
   expect(validate(job).phone).toBe('671234567');
   for(const change of [{country:'DE'},{document:'9'},{mrn:''},{category:'11'},{date:'invalid'},{end:'00:00'}])expect(()=>validate({...job,...change})).toThrow();
+});
+
+it('reports all multi-field validation reasons in >>> format', () => {
+  try {
+    validate({ ...job, start: '20:00', end: '18:00', mrn: '', phone: '123' });
+    throw new Error('expected LiveValidationError');
+  } catch (err) {
+    expect(err).toBeInstanceOf(LiveValidationError);
+    const msg = (err as Error).message;
+    expect(msg).toContain('Form validation failed. Reasons:');
+    expect(msg).toContain('>>> Invalid time range "20:00-18:00"');
+    expect(msg).toContain('>>> Invalid MRN: required for Transit Declaration (T1)');
+    expect(msg).toContain('>>> Invalid phone number: too short for country UA (+380)');
+  }
 });
 it('requires a current coordinator result regardless of recovery phase and chooses the earliest suitable slot',()=>{
   const r:Result={data,state:'fresh',recovery:normal};
@@ -59,7 +73,7 @@ import type {Interface} from 'node:readline/promises';
 
 it.each(['BOOKED','EXPIRED','UNKNOWN','429','CHALLENGE'] as const)('single live task ends in %s with intercepted requests only',async outcome=>{
   const dir=mkdtempSync(join(tmpdir(),'live-flow-')),day=fallbackDates(4,[])[1];
-  const answers=[day,'15:00','24:00','TEST','ні','так','1','TEST','5','2','UA',job.phone,'так',''];
+  const answers=[day,'15:00','24:00','TEST','n','y','1','TEST','5','2','UA',job.phone,'y',''];
   const terminal=()=>Object.assign(new EventEmitter(),{question:async()=>answers.shift()??'',close(){} }) as unknown as Interface;
   const api=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(JSON.stringify({...data,gun:day}),{headers:{'content-type':'application/json'}}));
   const browser=await chromium.launch();
@@ -101,7 +115,7 @@ it.each(['BOOKED','EXPIRED','UNKNOWN','429','CHALLENGE'] as const)('single live 
       if(outcome==='EXPIRED'){await page.locator('#formUst').evaluate(el=>el.textContent='Час вийшов.');return;}
       await page.click('#btnDogrula');
     });
-    if(msg.startsWith('Перевірте помилку коду'))driver=driver.then(()=>browser.contexts()[0].pages()[0].click('#btnDogrula'));
+    if(msg.startsWith('Code error shown'))driver=driver.then(()=>browser.contexts()[0].pages()[0].click('#btnDogrula'));
   });
   try{
     const run=main(dir,async()=>browser,terminal);
@@ -130,7 +144,7 @@ it.each(['immediate_after_pause','ctrl_c','future','declined'] as const)('explai
   }
   store.close();
   const day=mode==='future'?'2026-12-04':'2026-12-01';
-  const answers=[day,'15:00','24:00','TEST','ні','так','1','TEST','5','2','UA',job.phone,mode==='declined'?'ні':'так'];
+  const answers=[day,'15:00','24:00','TEST','n','y','1','TEST','5','2','UA',job.phone,mode==='declined'?'n':'y'];
   const tty=Object.assign(new EventEmitter(),{question:async()=>answers.shift()??'',close(){} });
   const api=vi.spyOn(globalThis,'fetch').mockImplementation(async()=>new Response(JSON.stringify({...data,gun:day,dilimler:mode==='ctrl_c'?[]:data.dilimler}),{headers:{'content-type':'application/json'}}));
   const print=vi.spyOn(console,'log').mockImplementation(()=>{});
@@ -171,3 +185,54 @@ it.each(['immediate_after_pause','ctrl_c','future','declined'] as const)('explai
     }
   }finally{print.mockRestore();api.mockRestore();vi.useRealTimers();vi.unstubAllEnvs();rmSync(dir,{recursive:true,force:true});}
 },20000);
+
+it('shows dynamic Istanbul date in prompt and clears unresolved attempt on VERIFIED', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'live-prompt-'));
+  try {
+    const { openRequestState } = await import('../src/request-state.js');
+    const store = openRequestState(join(dir, 'data'));
+    store.close();
+    const db = new DatabaseSync(join(dir, 'data', 'request-state.db'));
+    const attempt = new Attempt(db);
+    attempt.begin('2026-12-01', '15:00-15:30');
+    attempt.state('UNKNOWN');
+    db.close();
+
+    const prompts: string[] = [];
+    const tty = Object.assign(new EventEmitter(), {
+      question: async (q: string) => {
+        prompts.push(q);
+        return 'VERIFIED';
+      },
+      close() {},
+    }) as unknown as Interface;
+
+    await main(dir, async () => chromium.launch(), () => tty);
+    expect(prompts.some((p) => p.includes('VERIFIED'))).toBe(true);
+
+    const dbAfter = new DatabaseSync(join(dir, 'data', 'request-state.db'));
+    expect(new Attempt(dbAfter).current).toBeUndefined();
+    dbAfter.close();
+
+    // Now verify date prompt is dynamic (no hardcoded 28.11.2026)
+    const todayIso = fallbackDates(1, [])[0];
+    const [yyyy, mm, dd] = todayIso.split('-');
+    const todayDdMmYyyy = `${dd}.${mm}.${yyyy}`;
+    const prompts2: string[] = [];
+    const answers2 = [todayIso, '00:00', '24:00', 'TEST', 'n', 'n', '5', '2', 'UA', job.phone, 'n'];
+    const tty2 = Object.assign(new EventEmitter(), {
+      question: async (q: string) => {
+        prompts2.push(q);
+        return answers2.shift() ?? '';
+      },
+      close() {},
+    }) as unknown as Interface;
+    await main(dir, async () => chromium.launch(), () => tty2);
+    const dateQuestion = prompts2.find((p) => p.includes('Date (')) ?? '';
+    expect(dateQuestion).toContain(todayIso);
+    expect(dateQuestion).toContain(todayDdMmYyyy);
+    expect(dateQuestion).not.toContain('28.11.2026');
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 20000);

@@ -111,7 +111,7 @@ export class RequestCoordinator {
       this.storedDay = istanbulDate(new Date(this.now()));
       const loaded = journal.load(this.storedDay);
       if (loaded.recoveredInFlight) {
-        this.logMessage('warn', 'http', 'Попередній запит завершився аварійно — блокування in_flight автоматично скинуто.');
+        this.logMessage('warn', 'http', 'Previous request ended abnormally - in_flight lock automatically cleared.');
       }
       for (const { date, success } of loaded.dates) {
         if (success) {
@@ -146,8 +146,8 @@ export class RequestCoordinator {
       write();
     } catch {
       this.storageBlocked = true;
-      this.logMessage('error', 'http', `Критична помилка запису сховища (${operation}) — HTTP-запити заблоковано.`);
-      throw new Error('Критична помилка сховища TirParklari. HTTP-запити заблоковано.');
+      this.logMessage('error', 'http', `Critical storage write error (${operation}) - HTTP requests blocked.`);
+      throw new Error('Critical TirParklari storage error. HTTP requests blocked.');
     }
   }
 
@@ -231,7 +231,7 @@ export class RequestCoordinator {
     const existing = this.pending.get(key);
     if (existing) {
       this.stats.deduplicated++;
-      this.logMessage('debug', 'http', `${date}: запит об'єднано з поточним (${reason}).`);
+      this.logMessage('debug', 'http', `${date}: request deduplicated with in-flight request (${reason}).`);
       return existing;
     }
     const cached = this.snapshot(date, interval);
@@ -240,9 +240,9 @@ export class RequestCoordinator {
       const waitSec = Math.max(1, Math.ceil((cached.nextAt! - now) / 1000));
       if (cached.state === 'fresh' || cached.state === 'partial') {
         this.stats.cacheHits++;
-        this.logMessage('debug', 'http', `${date}: використано кеш (${reason}), наступне оновлення через ${waitSec} с.`);
+        this.logMessage('debug', 'http', `${date}: cache hit (${reason}), next refresh in ${waitSec} s.`);
       } else {
-        this.logMessage('debug', 'http', `${date}: ще діє інтервал, наступна перевірка через ${waitSec} с.`);
+        this.logMessage('debug', 'http', `${date}: interval still active, next check in ${waitSec} s.`);
       }
       return Promise.resolve(cached);
     }
@@ -280,7 +280,7 @@ export class RequestCoordinator {
     entry.attemptedAt = started;
     this.cache.set(key, entry);
     this.stats.requests++;
-    this.logMessage('debug', 'http', `${date}: надсилаємо запит (${entry.failure ? 'retry' : reason}).`);
+    this.logMessage('debug', 'http', `${date}: sending request (${entry.failure ? 'retry' : reason}).`);
 
     const requestStart = performance.now();
     metrics?.timing('request_queue_wait_ms', requestStart - queued, { date }, new Date(started));
@@ -322,14 +322,14 @@ export class RequestCoordinator {
       const availableSlots = contradictory ? [] : data.dilimler.filter((s) => classify(s) === 'AVAILABLE');
       const totalPlaces = availableSlots.reduce((sum, s) => sum + s.kalan, 0);
       const elapsed = formatDuration(Math.max(0, completed - started));
-      const suffix = contradictory ? ' (суперечливі підсумки)' : partial ? ' (часткові дані)' : '';
+      const suffix = contradictory ? ' (contradictory totals)' : partial ? ' (partial data)' : '';
       if (availableSlots.length === 0) {
-        this.logMessage('info', 'http', `${date}: перевірено за ${elapsed} — вільних місць немає.${suffix}`);
+        this.logMessage('info', 'http', `${date}: checked in ${elapsed} - no available spots.${suffix}`);
       } else {
         this.logMessage(
           'info',
           'http',
-          `${date}: перевірено за ${elapsed} — вільних інтервалів: ${availableSlots.length} (${totalPlaces} ${placeWord(totalPlaces)}).${suffix}`,
+          `${date}: checked in ${elapsed} - available slots: ${availableSlots.length} (${totalPlaces} ${placeWord(totalPlaces)}).${suffix}`,
         );
       }
     }
@@ -353,7 +353,7 @@ export class RequestCoordinator {
 
   private recordFailure(date: string, entry: Entry, started: number, interval: number, cause: unknown) {
     const { delay, metrics, respectRetryAfter } = this.options;
-    const error = cause instanceof HttpError ? cause : new HttpError('Не вдалося перевірити доступність.');
+    const error = cause instanceof HttpError ? cause : new HttpError('Failed to check availability.');
     const completed = this.now();
     const count = (entry.failure?.count ?? 0) + 1;
     const retry =
@@ -380,15 +380,15 @@ export class RequestCoordinator {
     const elapsed = formatDuration(Math.max(0, completed - started));
     const nextSec = Math.max(1, Math.ceil((this.nextAt(date, interval) - completed) / 1000));
     const reasonText = this.describeFailure(error);
-    this.logMessage('warn', 'http', `${date}: ${reasonText} (${elapsed}) — наступна спроба через ${nextSec} с.`);
+    this.logMessage('warn', 'http', `${date}: ${reasonText} (${elapsed}) - next attempt in ${nextSec} s.`);
   }
 
   private describeFailure(error: HttpError): string {
-    if (error.status === 429) return 'HTTP 429 (обмеження запитів)';
-    if (error.kind === 'timeout') return 'таймаут запиту';
-    if (error.kind === 'tls') return `помилка TLS-сертифіката (${error.message})`;
-    if (error.kind === 'server') return `помилка сервера (HTTP ${error.status})`;
-    if (error.status) return `помилка HTTP ${error.status}`;
+    if (error.status === 429) return 'HTTP 429 (rate limited)';
+    if (error.kind === 'timeout') return 'request timeout';
+    if (error.kind === 'tls') return `TLS certificate error (${error.message})`;
+    if (error.kind === 'server') return `server error (HTTP ${error.status})`;
+    if (error.status) return `HTTP ${error.status} error`;
     return error.message;
   }
 }

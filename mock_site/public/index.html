@@ -6,31 +6,20 @@
   <title>Запис на в'їзд — Hamzabeyli | Tır Parkları (Mock)</title>
   <link rel="stylesheet" href="/css/site.css">
   <script src="/js/randevu.js" defer></script>
-  <script src="/js/admin.js" defer></script>
 </head>
 <body>
   <header class="topbar">
     <div class="topbar-inner">
       <div class="brand">
-        <span class="brand-badge" aria-hidden="true">TOBB · GTI</span>
-        <span class="brand-title">Tır Parkları</span>
+        <a class="brand-title brand-link" href="/randevu/al?park=hamzabeyli&amp;lang=uk">Tır Parkları</a>
         <span class="mock-pill" title="Локальний тестовий стенд">MOCK-СТЕНД</span>
       </div>
       <div class="topbar-right">
-        <button type="button" id="btnAdminDrawer" class="btn-admin-toggle" aria-expanded="false" aria-controls="adminDrawer">Адмін-панель</button>
         <a href="/admin" class="btn-admin-link" target="_blank" rel="noopener">/admin ↗</a>
-        <label class="visually-hidden" for="langMenu">Мова</label>
-        <select id="langMenu" class="lang-select" aria-label="Мова інтерфейсу">
-          <option value="uk" selected>Українська (uk)</option>
-          <option value="tr">Türkçe (tr)</option>
-          <option value="en">English (en)</option>
-        </select>
       </div>
     </div>
     <nav class="tabs" aria-label="Головна навігація">
       <div class="tabs-inner">
-        <a class="tab-link" href="/?lang=uk" data-mock-nav>Час очікування</a>
-        <a class="tab-link" href="/sorgula?lang=uk" data-mock-nav>Пошук транспортного засобу</a>
         <a class="tab-link is-active" href="/randevu/al?park=hamzabeyli&amp;lang=uk" aria-current="page">Запис</a>
       </div>
     </nav>
@@ -83,9 +72,6 @@
         </div>
 
         <div id="slotPanel" role="tabpanel" aria-labelledby="{{ACTIVE_TAB_ID}}">
-          <div id="editModeBanner" class="info-box edit-mode-banner" hidden>
-            Режим редагування слотів кліком увімкнено: клік перемикає 0 → 2 → 5 → 0, Shift+клік або ПКМ — зайняти (0).
-          </div>
           <div id="slotUyari" class="alert" role="alert" hidden></div>
           <p id="slotDurum" class="slot-durum" aria-live="polite">Завантаження слотів...</p>
           <div id="slotIzgara" class="slot-izgara-wrap" data-anahtar=""></div>
@@ -181,14 +167,9 @@
         <div class="form-grid">
           <div id="countryField" class="form-group">
             <label for="inCountry">Країна номера телефону <span class="req" aria-hidden="true">*</span></label>
-            <div class="country-panel">
-              <input id="countrySearch" type="search" class="country-search"
-                     placeholder="Пошук країни (UA, PL, TR...)" aria-label="Фільтр країн"
-                     autocorrect="off" autocapitalize="none" spellcheck="false">
-              <select id="inCountry" name="ulke" class="randevu-select" required>
-                {{COUNTRY_OPTIONS}}
-              </select>
-            </div>
+            <select id="inCountry" name="ulke" class="randevu-select" required>
+              {{COUNTRY_OPTIONS}}
+            </select>
           </div>
 
           <div class="form-group">
@@ -207,22 +188,10 @@
               <input id="kanalWhatsApp" name="kanal" type="radio" value="whatsapp" checked>
               <span>WhatsApp</span>
             </label>
-            <label class="radio-card" for="kanalSms">
-              <input id="kanalSms" name="kanal" type="radio" value="sms" data-sms-onekler="+90" disabled>
-              <span>SMS (лише +90)</span>
-            </label>
           </div>
         </fieldset>
 
         <div class="uyari-kutusu">
-          <h2>Важливі правила TIR-парку Hamzabeyli</h2>
-          <ol>
-            <li>Запис прив'язується до конкретного номера тягача та причепа.</li>
-            <li>В'їзд на територію дозволено за 60 хв до початку інтервалу та до 180 хв після його закінчення.</li>
-            <li>Переконайтеся, що обрано правильний митний пункт: <strong>Hamzabeyli</strong>.</li>
-            <li>Невірний MRN або невідповідність документів можуть призвести до анулювання запису.</li>
-            <li>Код підтвердження дійсний лише протягом часу утримання слота.</li>
-          </ol>
           <label class="checkbox-inline" for="inUyari">
             <input id="inUyari" name="uyarilarOnaylandi" type="checkbox" required>
             <span>Прочитав(ла) і погоджуюся з правилами.</span>
@@ -302,19 +271,6 @@
       </div>
     </section>
   </main>
-
-  <dialog id="adminDrawer" class="admin-drawer" popover="manual" aria-labelledby="adminDrawerTitle">
-    <div class="admin-drawer-head">
-      <div>
-        <h2 id="adminDrawerTitle">Адмін-панель Mock</h2>
-        <a href="/admin" target="_blank" rel="noopener" class="hint">Відкрити повноекранно (/admin ↗)</a>
-      </div>
-      <button type="button" id="btnAdminDrawerClose" class="btn-secondary btn-drawer-close" aria-label="Закрити адмін-панель" autofocus>Закрити ✕</button>
-    </div>
-    <div id="adminDrawerBody" class="admin-drawer-body">
-      <p class="slot-durum">Завантаження...</p>
-    </div>
-  </dialog>
 
   <footer class="footer">
     <div class="footer-inner">

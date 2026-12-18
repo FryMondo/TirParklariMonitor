@@ -8,7 +8,7 @@ import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { chromium, type Browser } from 'playwright';
 import { loadConfig } from '../src/config.js';
-import { openRequestState } from '../src/request-state.js';
+import { openRequestState, RequestStateError } from '../src/request-state.js';
 import { RequestCoordinator, type Result } from '../src/request-coordinator.js';
 import { retryAfter } from '../src/http.js';
 import { pollConfig } from '../src/poll-config.js';
@@ -17,9 +17,10 @@ import { validateTiming } from '../src/booking/job.js';
 import { options } from '../src/booking/live-options.js';
 import { Attempt, evaluateCandidate, fillLive, observe, validate, type LiveJob } from '../src/booking/live.js';
 import { dateRange, RangeSchedule, challengeFailure, challengeTextFailure } from '../src/booking/diagnostics.js';
-import { localSignal, MetricsRecorder, notice } from '../src/metrics.js';
+import { cliNotice, localSignal, MetricsRecorder } from '../src/metrics.js';
 import { siteUrl, stillSelected, turnstileState } from '../src/booking/browser.js';
 import { formatDuration, Logger, type LogComponent } from '../src/logger.js';
+import { dateLabel } from '../src/view.js';
 import type { LogLevel } from '../src/config.js';
 
 function msUntilIstanbulMidnight(now: Date): number {
@@ -44,16 +45,35 @@ export async function main(
   process.once('SIGINT', interrupt);
   process.once('SIGTERM', terminate);
   const ask = async (q: string) => (await rl.question(q + ' ', { signal })).trim();
-  const yes = async (q: string) => (await ask(q + ' [так/ні]')).toLowerCase() === 'так';
+  const yes = async (q: string) => ['y', 'yes'].includes((await ask(q + ' [y/n]')).toLowerCase());
   async function required(q: string) {
     let value = '';
     while (!value) value = await ask(q);
     return value;
   }
+  const asciiOptionLabel = (key: keyof typeof options, item: { value: string; label: string }) => {
+    if (key === 'inBelgeTuru') {
+      if (item.value === '1') return 'Transit Declaration (T1)';
+      if (item.value === '2') return 'ATA / TIR Carnet';
+    }
+    return item.label
+      .replaceAll('Ç', 'C')
+      .replaceAll('ç', 'c')
+      .replaceAll('ı', 'i')
+      .replaceAll('İ', 'I')
+      .replaceAll('ğ', 'g')
+      .replaceAll('Ğ', 'G')
+      .replaceAll('ş', 's')
+      .replaceAll('Ş', 'S')
+      .replaceAll('ü', 'u')
+      .replaceAll('Ü', 'U')
+      .replaceAll('ö', 'o')
+      .replaceAll('Ö', 'O');
+  };
   async function choose(key: keyof typeof options, label: string, defaultValue: string) {
-    console.log(label, options[key].map((item) => item.value + ' = ' + item.label).join(', '));
+    console.log(label, options[key].map((item) => item.value + ' = ' + asciiOptionLabel(key, item)).join(', '));
     for (;;) {
-      const value = (await ask('Значення [' + defaultValue + ']')) || defaultValue;
+      const value = (await ask('Value [' + defaultValue + ']')) || defaultValue;
       if (options[key].some((o) => o.value === value)) return value;
     }
   }
@@ -87,29 +107,41 @@ export async function main(
   let endReason = 'error';
   let lastStatus = '';
   let lastSuccess: number | undefined;
-  const displayTime = new Intl.DateTimeFormat('uk-UA', { timeZone: 'Europe/Istanbul', dateStyle: 'short', timeStyle: 'medium' });
+  const displayTime = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Europe/Istanbul',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+    hourCycle: 'h23',
+  });
 
   function showStatus(state: string, detail = '', key = state, level: LogLevel = 'info') {
     if (lastStatus === key) return;
     lastStatus = key;
-    report(state + (detail ? ' · ' + detail : ''), 'live', level);
+    report(state + (detail ? ' | ' + detail : ''), 'live', level);
   }
 
   function showProgress(result: Result) {
     if (result.receivedAt !== undefined) lastSuccess = Math.max(lastSuccess ?? 0, result.receivedAt);
-    const last = lastSuccess === undefined ? 'Успішних перевірок немає.' : `Остання успішна перевірка ${displayTime.format(lastSuccess)} (TR).`;
+    const last = lastSuccess === undefined ? 'No successful checks yet.' : `Last successful check ${displayTime.format(lastSuccess)} (TR).`;
     const recovery = result.recovery!;
     if (recovery.phase === 'blocked') {
       endReason = 'storage_blocked';
-      throw Error('Сховище заблоковане');
+      throw Error('Storage is blocked');
+    }
+    if (!appConfig.isReal && result.error?.includes('ECONNREFUSED')) {
+      showStatus('MOCK_UNAVAILABLE', result.error, 'mock_econnrefused', 'warn');
     }
     const next = recovery.nextAt ?? result.nextAt ?? 0;
     const remaining = Math.max(0, Math.ceil((next - Date.now()) / 1000));
-    const deadline = remaining ? ` Наступна перевірка приблизно через ${remaining} с.` : '';
+    const deadline = remaining ? ` Next check in about ${remaining} s.` : '';
     if (recovery.phase === 'cooldown') {
-      showStatus('WAITING_FOR_COOLDOWN', `Діє пауза Retry-After.${deadline} ${last}`, `cooldown:${remaining ? next : 0}`, 'warn');
+      showStatus('WAITING_FOR_COOLDOWN', `Retry-After pause active.${deadline} ${last}`, `cooldown:${remaining ? next : 0}`, 'warn');
     } else {
-      showStatus('SEARCHING', `Очікуємо вільний слот (${last})`, 'searching');
+      showStatus('SEARCHING', `Waiting for an open slot (${last})`, 'searching');
     }
     return false;
   }
@@ -122,8 +154,8 @@ export async function main(
     if (prior) {
       if (['BOOKED', 'EXPIRED', 'CANCELLED'].includes(String(prior.state))) attempt.clear();
       else {
-        console.log('Попередня спроба має невідомий результат.', prior.date, prior.slot, 'Перевірте офіційний розділ «Мої записи».');
-        if ((await ask('Лише після встановлення результату введіть ПЕРЕВІРЕНО для закриття цієї спроби.')) === 'ПЕРЕВІРЕНО') attempt.clear();
+        console.log('Previous attempt has an unknown result:', prior.date, prior.slot, 'Check the official "My Bookings" page.');
+        if ((await ask('Only after confirming the outcome, type VERIFIED to clear this attempt:')) === 'VERIFIED') attempt.clear();
         endReason = 'previous_attempt_unresolved';
         return;
       }
@@ -140,41 +172,45 @@ export async function main(
     });
     const measure = (name: string, stageStarted: number) => metrics.timing(name, performance.now() - stageStarted);
 
-    report(`INITIALIZING · режим: ${appConfig.isReal ? 'real' : 'mock'}, інтервал: ${formatDuration(cfg.periodInterval)}, ціль: ${appConfig.targetBaseUrl}`);
+    report(`INITIALIZING | mode: ${appConfig.isReal ? 'real' : 'mock'}, interval: ${formatDuration(cfg.periodInterval)}, target: ${appConfig.targetBaseUrl}`);
 
     let range: [string, string];
     let job: LiveJob;
     for (;;) {
+      const [todayIso, tomorrowIso] = fallbackDates(2, [], new Date());
+      const datePrompt = `Date (YYYY-MM-DD or DD.MM.YYYY, single date or range "..", e.g. ${todayIso} or ${dateLabel(todayIso)}..${dateLabel(tomorrowIso)})`;
       try {
-        range = dateRange(await ask('Дата YYYY-MM-DD або діапазон 28.11.2026..29.11.2026'));
-      } catch {
+        range = dateRange(await ask(datePrompt));
+      } catch (e) {
         signal.throwIfAborted();
-        console.log('Перевірте дати.');
+        console.log(`Invalid date input:\n>>> ${e instanceof Error ? e.message : String(e)}`);
         continue;
       }
       const date = range[0];
-      const start = await ask('Початок HH:mm');
-      const end = await ask('Кінець HH:mm (до 24:00)');
-      const tractor = await required('Номер тягача');
-      const trailer = (await yes('Є причеп?')) ? await required('Номер причепа') : '';
-      const loaded = await yes('Є вантаж?');
-      const document = loaded ? await choose('inBelgeTuru', 'Документ', '1') : '';
-      const mrn = loaded ? await ask(document === '1' ? 'MRN' : 'MRN (якщо є)') : '';
-      const category = await choose('inKategori', 'Категорія', '5');
-      const nationality = await choose('inUyruk', 'Громадянство', '2');
-      const country = await choose('inCountry', 'Країна телефону', 'UA');
-      const phone = await ask('Номер телефону');
+      const start = await ask('Start HH:mm');
+      const end = await ask('End HH:mm (up to 24:00)');
+      const tractor = await required('Tractor plate');
+      const trailer = (await yes('Has trailer?')) ? await required('Trailer plate') : '';
+      const loaded = await yes('Has cargo?');
+      const document = loaded ? await choose('inBelgeTuru', 'Document', '1') : '';
+      const mrn = loaded ? await ask(document === '1' ? 'MRN' : 'MRN (if any)') : '';
+      const category = await choose('inKategori', 'Category', '5');
+      const nationality = await choose('inUyruk', 'Nationality', '2');
+      const country = await choose('inCountry', 'Phone country', 'UA');
+      const phone = await ask('Phone number');
       try {
-        job = validate({ date, start, end, tractor, trailer, loaded, document, mrn, category, nationality, country, phone });
-        validateTiming({ ...job, date: range[1] }, new Date());
+        job = validate(
+          { date, start, end, tractor, trailer, loaded, document, mrn, category, nationality, country, phone },
+          { endDate: range[1], now: new Date() },
+        );
         break;
-      } catch {
-        console.log('Перевірте дату, діапазон, документ і номер телефону. Повторіть введення.');
+      } catch (e) {
+        console.log(`${e instanceof Error ? e.message : String(e)}\nPlease re-enter the form details.\n`);
       }
     }
 
-    console.log('Hamzabeyli · WhatsApp', range.join(' .. '), job.start + '–' + job.end, 'країна', job.country, 'категорія', job.category, 'документ', job.document);
-    if (!(await yes('Підтвердити дані і розпочати пошук?'))) {
+    console.log('Hamzabeyli | WhatsApp', range.join(' .. '), job.start + '-' + job.end, 'country', job.country, 'category', job.category, 'document', job.document || 'none');
+    if (!(await yes('Confirm details and start searching?'))) {
       endReason = 'search_declined';
       return;
     }
@@ -202,7 +238,7 @@ export async function main(
       const day = schedule.take(window);
       if (!day) {
         const waitMs = Math.max(1000, Math.min(10_000, msUntilIstanbulMidnight(now)));
-        showStatus('WAITING_FOR_DATE', `Дата ще поза календарем TirParklari. Наступна перевірка через ${formatDuration(waitMs)}.`);
+        showStatus('WAITING_FOR_DATE', `Date is outside TirParklari calendar window. Next check in ${formatDuration(waitMs)}.`);
         await wait(waitMs, signal);
         continue;
       }
@@ -219,7 +255,7 @@ export async function main(
       const { slot } = selection;
       const successfulLookup = !deferred && result.data && !result.restored && !result.error && result.completedAt === result.receivedAt;
       if (successfulLookup) {
-        logger.debug('live', `Відбір слота ${day}: доступних=${selection.available}, підходящих=${selection.matching}, стан=${result.state}, результат=${selection.reason}.`);
+        logger.debug('live', `Slot filter ${day}: available=${selection.available}, matching=${selection.matching}, state=${result.state}, result=${selection.reason}.`);
       }
       measure('candidate_selection_ms', selecting);
 
@@ -234,12 +270,13 @@ export async function main(
       attemptMetricRecorded = false;
       metrics.count('slots_detected_total', 1, { date: job.date, event: 'new' });
 
-      const label = slot.baslangic + '–' + slot.bitis;
+      const label = slot.baslangic + '\u2013' + slot.bitis;
+      const asciiLabel = slot.baslangic + '-' + slot.bitis;
       localSignal(metrics);
-      console.log(job.date, label, slot.kalan, 'місць ·', new Date(result.receivedAt!).toLocaleString('uk-UA', { timeZone: 'Europe/Istanbul' }), '(TR)', notice());
+      console.log(job.date, asciiLabel, slot.kalan, 'spots |', displayTime.format(result.receivedAt!), '(TR)', cliNotice());
       attempt.begin(job.date, label);
       started = true;
-      report(`PREPARING_FORM ${job.date} ${label} · знайдено слот (${slot.kalan} місць), відкриваю форму бронювання.`);
+      report(`PREPARING_FORM ${job.date} ${asciiLabel} | slot found (${slot.kalan} spots), opening booking form.`);
 
       let stageStart = performance.now();
       browser = await launch();
@@ -277,7 +314,7 @@ export async function main(
         const turnstileMs = performance.now() - pageLoadedPerf;
         metrics.timing('turnstile_ready_ms', turnstileMs, { date: job.date });
         metrics.count('turnstile_events_total', 1, { stage: held ? 'dogrula' : 'baslat', result: 'ready' });
-        logger.info('turnstile', `Перевірку Turnstile пройдено за ${formatDuration(turnstileMs)}.`);
+        logger.info('turnstile', `Turnstile check passed in ${formatDuration(turnstileMs)}.`);
       };
       const rejectChallenge = (code: string, resultTag: 'client_error' | 'server_rejected' = 'client_error') => {
         if (!challengeFailed) {
@@ -306,7 +343,8 @@ export async function main(
             } else if (
               allowRelaxedMock &&
               e.target.closest('#btnGonder') &&
-              document.getElementById('randevuApp')?.dataset.validationEnabled === 'false'
+              document.getElementById('randevuApp')?.dataset.validationEnabled === 'false' &&
+              document.querySelector<HTMLInputElement>('#inUyari')?.checked
             ) {
               document.documentElement.dataset.manualParkConfirmed = 'yes';
             }
@@ -360,7 +398,7 @@ export async function main(
             const baslatMs = performance.now() - baslatStartPerf;
             baslatStartPerf = undefined;
             metrics.timing('baslat_request_ms', baslatMs, { status: response.status() });
-            logger.info('live', `Запит Baslat завершено за ${formatDuration(baslatMs)} (HTTP ${response.status()}).`);
+            logger.info('live', `Baslat request completed in ${formatDuration(baslatMs)} (HTTP ${response.status()}).`);
             if (!response.ok() && response.status() !== 429) {
               void response
                 .json()
@@ -381,7 +419,7 @@ export async function main(
             const dogrulaMs = performance.now() - dogrulaStartPerf;
             dogrulaStartPerf = undefined;
             metrics.timing('otp_verify_ms', dogrulaMs, { status: response.status() });
-            logger.info('live', `Запит Dogrula завершено за ${formatDuration(dogrulaMs)} (HTTP ${response.status()}).`);
+            logger.info('live', `Dogrula request completed in ${formatDuration(dogrulaMs)} (HTTP ${response.status()}).`);
             if (!response.ok()) {
               verifyAt = 0;
             }
@@ -389,17 +427,17 @@ export async function main(
         }
         if (host === 'challenges.cloudflare.com' || (respUrl.origin === origin && response.status() >= 400)) {
           const ray = response.headers()['cf-ray'] ?? '';
-          logger.debug('turnstile', `HTTP ${response.status()} на етапі ${stage()} (cf-ray=${/^[a-f0-9]{12,32}(-[A-Z]{3})?$/i.test(ray) ? ray : 'unknown'}).`);
+          logger.debug('turnstile', `HTTP ${response.status()} at stage ${stage()} (cf-ray=${/^[a-f0-9]{12,32}(-[A-Z]{3})?$/i.test(ray) ? ray : 'unknown'}).`);
         }
         if (respUrl.origin === origin && response.status() === 429 && !limited) {
           limited = true;
           try {
             requests.browserRateLimit(retryAfter(response.headers()['retry-after'] ?? null));
           } catch {
-            report('Критична помилка запису cooldown. Перевірте сховище перед відновленням.', 'live', 'error');
+            report('Critical error saving cooldown. Check storage before resuming.', 'live', 'error');
             control.abort('storage_blocked');
           }
-          report('HTTP 429 · пошук та браузерні запити зупинено', 'http', 'warn');
+          report('HTTP 429 | search and browser requests stopped', 'http', 'warn');
         }
       });
 
@@ -425,10 +463,10 @@ export async function main(
         report(`SLOT_DISAPPEARED before_submission reason=${prepared}`, 'live', 'warn');
         await browser.close();
         browser = undefined;
-        if (challengeFailed || limited || submitted) throw Error('Результат потребує перевірки');
+        if (challengeFailed || limited || submitted) throw Error('Outcome requires manual verification');
         attempt.state('CANCELLED');
         started = false;
-        if (await yes('Дата або місце зникли до надсилання. Відновити пошук?')) {
+        if (await yes('Date or slot disappeared before submission. Resume search?')) {
           report('SEARCH_RESUME user_confirmed');
           attempt.clear();
           lastStatus = '';
@@ -441,7 +479,7 @@ export async function main(
       if (attemptDetectedPerf !== undefined) {
         const formReadyMs = performance.now() - attemptDetectedPerf;
         metrics.timing('detection_to_form_ready_ms', formReadyMs, { date: job.date });
-        logger.info('browser', `Форму заповнено та перевірено за ${formatDuration(formReadyMs)} (браузер: ${formatDuration(browserStartupMs)}, сторінка: ${formatDuration(pageNavMs)}).`);
+        logger.info('browser', `Form filled and verified in ${formatDuration(formReadyMs)} (browser: ${formatDuration(browserStartupMs)}, page: ${formatDuration(pageNavMs)}).`);
       }
 
       if ((await turnstileState(page)) === 'RESPONSE_PRESENT') {
@@ -450,7 +488,7 @@ export async function main(
 
       attempt.state('AWAITING_CONFIRMATION');
       ready = true;
-      report('AWAITING_CONFIRMATION · перевірте форму, правила і митний пункт. Надсилання підтвердіть у браузері.');
+      report('AWAITING_CONFIRMATION | verify form, rules, and border gate. Confirm submission in browser.');
       let previous = '';
       let errorShown = false;
       let formErrorShown = false;
@@ -465,10 +503,10 @@ export async function main(
           report(`SLOT_DISAPPEARED on_submission reason=${slotLostOnSubmit}`, 'live', 'warn');
           await browser.close();
           browser = undefined;
-          if (challengeFailed || limited) throw Error('Результат потребує перевірки');
+          if (challengeFailed || limited) throw Error('Outcome requires manual verification');
           attempt.state('CANCELLED');
           started = false;
-          if (await yes('Місце стало недоступним під час надсилання. Відновити пошук?')) {
+          if (await yes('Slot became unavailable during submission. Resume search?')) {
             report('SEARCH_RESUME user_confirmed');
             attempt.clear();
             lastStatus = '';
@@ -497,10 +535,10 @@ export async function main(
             report('SLOT_DISAPPEARED before_submission', 'live', 'warn');
             await browser.close();
             browser = undefined;
-            if (challengeFailed || limited || submitted) throw Error('Результат потребує перевірки');
+            if (challengeFailed || limited || submitted) throw Error('Outcome requires manual verification');
             attempt.state('CANCELLED');
             started = false;
-            if (await yes('Місце стало недоступним до надсилання. Відновити пошук?')) {
+            if (await yes('Slot became unavailable before submission. Resume search?')) {
               report('SEARCH_RESUME user_confirmed');
               attempt.clear();
               lastStatus = '';
@@ -516,16 +554,16 @@ export async function main(
           held = false;
           ready = false;
           const totalMs = recordAttemptOutcome(state.state.toLowerCase());
-          const durationSuffix = totalMs !== undefined ? ` (усього: ${formatDuration(totalMs)})` : '';
+          const durationSuffix = totalMs !== undefined ? ` (total: ${formatDuration(totalMs)})` : '';
           if (state.state === 'BOOKED') {
             const summary = await page.locator('#onayOzet').innerText();
             const number = summary.match(/номер запису\s*[:№]?\s*([\w-]+)/iu);
-            const bookingSuffix = number ? ` · Номер запису: ${number[1]}` : '';
-            report(`${state.state} ${job.date} ${label}${bookingSuffix}${durationSuffix}`);
-            if (number) console.log('Номер запису', number[1]);
-            await ask('Перегляньте результат у браузері. Enter для завершення.');
+            const bookingSuffix = number ? ` | Booking number: ${number[1]}` : '';
+            report(`${state.state} ${job.date} ${asciiLabel}${bookingSuffix}${durationSuffix}`);
+            if (number) console.log('Booking number:', number[1]);
+            await ask('Review the result in the browser. Press Enter to finish.');
           } else {
-            report(`${state.state} ${job.date} ${label}${durationSuffix}`);
+            report(`${state.state} ${job.date} ${asciiLabel}${durationSuffix}`);
           }
           endReason = state.state.toLowerCase();
           return;
@@ -535,15 +573,15 @@ export async function main(
           if (!held) {
             held = true;
             attempt.state('HOLD_ACTIVE');
-            report(`HOLD_ACTIVE · слот закріплено на ${state.remaining} — перевірте WhatsApp на основному телефоні та введіть код у браузері.`);
+            report(`HOLD_ACTIVE | slot held for ${state.remaining} - check WhatsApp on main phone and enter code in browser.`);
             stdout.write('\x07');
           }
           if (previous !== state.remaining) {
             previous = state.remaining;
-            console.log('Залишок утримання', previous);
+            console.log('Hold remaining:', previous);
           }
           if (state.error && !errorShown) {
-            console.log('Перевірте помилку коду в офіційній формі. Виправте код у браузері.');
+            console.log('Code error shown on official form. Correct the code in browser.');
             verifyAt = 0;
             attempt.state('HOLD_ACTIVE');
           }
@@ -551,7 +589,7 @@ export async function main(
         }
         const formError = await page.locator('#formHata').isVisible();
         if (formError && !formErrorShown) {
-          console.log('Сайт показав помилку у формі. Перевірте документ і поля в браузері. Після надсилання перевірте результат у «Мої записи».');
+          console.log('Site displayed a form error. Check document and fields in browser. After submission, verify outcome in "My Bookings".');
         }
         formErrorShown = formError;
         if ((submitted && !held && Date.now() - submittedAt > 60000) || (verifyAt && Date.now() - verifyAt > 60000) || (held && Date.now() - lastHoldEvidence > 60000)) {
@@ -561,7 +599,7 @@ export async function main(
       }
       endReason = challengeFailed ? 'challenge_failed' : limited ? 'http_429' : page.isClosed() ? 'browser_closed' : 'confirmation_timeout';
       recordAttemptOutcome(endReason);
-      throw Error('Результат невідомий');
+      throw Error('Outcome unknown');
     }
   } catch (error) {
     if (!signal.aborted || !['ctrl_c', 'sigterm'].includes(signal.reason)) throw error;
@@ -570,29 +608,29 @@ export async function main(
       const reason = signal.aborted ? String(signal.reason) : endReason;
       recordAttemptOutcome(reason === 'ctrl_c' || reason === 'sigterm' ? 'cancelled' : reason);
       const explanations: Record<string, string> = {
-        ctrl_c: 'Зупинено користувачем (Ctrl+C).',
-        sigterm: 'Отримано сигнал завершення процесу.',
-        date_range_expired: 'Вибраний діапазон минув за часом Туреччини.',
-        search_declined: 'Пошук не підтверджено.',
-        previous_attempt_unresolved: 'Попередню спробу потрібно розглянути окремо.',
-        monitoring_suspended: 'Потрібне ручне відновлення моніторингу.',
-        storage_blocked: 'Сховище заблоковане.',
-        challenge_failed: 'Захисна перевірка завершилася помилкою.',
-        http_429: 'Сервіс обмежив запити.',
-        slot_disappeared: 'Місце стало недоступним.',
-        browser_closed: 'Вікно браузера закрите.',
-        browser_crash: 'Браузер аварійно завершився.',
-        submission_network_failure: 'Мережева помилка під час надсилання.',
-        confirmation_timeout: 'Минув час очікування підтвердження.',
-        booked: 'Бронювання підтверджене.',
-        expired: 'Час утримання минув.',
-        error: 'Виконання перервано помилкою.',
+        ctrl_c: 'Stopped by user (Ctrl+C).',
+        sigterm: 'Process termination signal received.',
+        date_range_expired: 'Selected date range has passed in Turkey time.',
+        search_declined: 'Search not confirmed.',
+        previous_attempt_unresolved: 'Previous attempt requires manual review.',
+        monitoring_suspended: 'Manual monitoring resume required.',
+        storage_blocked: 'Storage is blocked.',
+        challenge_failed: 'Security check failed.',
+        http_429: 'Service rate-limited requests.',
+        slot_disappeared: 'Slot became unavailable.',
+        browser_closed: 'Browser window closed.',
+        browser_crash: 'Browser crashed.',
+        submission_network_failure: 'Network error during submission.',
+        confirmation_timeout: 'Confirmation timeout.',
+        booked: 'Booking confirmed.',
+        expired: 'Hold timer expired.',
+        error: 'Execution interrupted by error.',
       };
-      report('WAIT_ENDED reason=' + reason + ' · ' + (explanations[reason] ?? reason));
+      report('WAIT_ENDED reason=' + reason + ' | ' + (explanations[reason] ?? reason));
 
       if (started) {
         attempt?.state('UNKNOWN');
-        report('UNKNOWN · перед наступною спробою перевірте «Мої записи».', 'live', 'warn');
+        report('UNKNOWN | check "My Bookings" before the next attempt.', 'live', 'warn');
       }
     } finally {
       try {
@@ -614,7 +652,7 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     if (cp.status !== 0) console.error('UTF-8: chcp 65001');
   }
   main().catch((e) => {
-    console.error(String(e?.message).includes('збирач') ? e.message : 'Live CLI зупинено. Перевірте стан сховища, поля та офіційну форму.');
+    console.error(e instanceof RequestStateError ? e.message : 'Live CLI stopped. Check storage state, form fields, and official page.');
     process.exitCode = 1;
   });
 }

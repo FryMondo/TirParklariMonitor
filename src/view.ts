@@ -13,16 +13,16 @@ export function clockMinutes(now: Date): number {
 export function parseDateInput(value: string): string {
   const m=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(value.trim());
   const date = m ? `${m[3]}-${m[2]}-${m[1]}` : '';
-  if (!validDate(date)) throw new Error('Введіть дійсну дату у форматі DD.MM.YYYY.');
+  if (!validDate(date)) throw new Error('Enter a valid date in DD.MM.YYYY format.');
   return date;
 }
 export function parsePeriod(date:string, text:string): Period {
   const m=/^([0-2]\d:[0-5]\d)-([0-2]\d:[0-5]\d)$/.exec(text.trim());
-  const value=(s:string, end:boolean) => { if (s==='24:00' && end) return 1440; const h=Number(s.slice(0,2)); if(h>23) throw new Error('Некоректний час.'); return h*60+Number(s.slice(3)); };
-  if (!m) throw new Error('Введіть період у форматі HH:mm-HH:mm.');
+  const value=(s:string, end:boolean) => { if (s==='24:00' && end) return 1440; const h=Number(s.slice(0,2)); if(h>23) throw new Error('Invalid time.'); return h*60+Number(s.slice(3)); };
+  if (!m) throw new Error('Enter a period in HH:mm-HH:mm format.');
   const start=value(m[1],false), end=value(m[2],true);
-  if(start>=end) throw new Error('Початок періоду має бути раніше завершення.');
-  return {date,start,end,label:`${m[1]}–${m[2]}`};
+  if(start>=end) throw new Error('Period start must be before end.');
+  return {date,start,end,label:`${m[1]}-${m[2]}`};
 }
 export function periodExpired(period:Period, days:number, now:Date):boolean {
   if(!fallbackDates(days,[],now).includes(period.date)) return true;
@@ -59,25 +59,25 @@ export function compare(previous:Snapshot|undefined, current:Snapshot): { change
   return {changed:fingerprint(previous)!==fingerprint(current),changes};
 }
 export function dateLabel(date:string):string { return `${date.slice(8,10)}.${date.slice(5,7)}.${date.slice(0,4)}`; }
-export function placeWord(n:number):string { const a=n%100,b=n%10; return a>=11 && a<=14 ? 'місць' : b===1 ? 'місце' : b>=2 && b<=4 ? 'місця' : 'місць'; }
+export function placeWord(n:number):string { return n===1 ? 'spot' : 'spots'; }
 export function render(snapshot:Snapshot, now:Date, initial:boolean, period?:Period, changes:Change[]=[]):string {
   const free=snapshot.observations.filter(o=>o.count!==null && o.count>0).sort((a,b)=>key(a).localeCompare(key(b)));
-  if(initial && !free.length && !snapshot.incomplete && !period) return 'Вільних місць немає.';
-  const tr=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Istanbul',dateStyle:'short',timeStyle:'short'}).format(now);
+  if(initial && !free.length && !snapshot.incomplete && !period) return 'No available spots.';
+  const tr=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Istanbul',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(now);
   const time=new Intl.DateTimeFormat('en-GB',{timeZone:'Europe/Istanbul',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'}).format(now);
-  const lines=[initial ? `Hamzabeyli — доступні місця\nПеревірено: ${tr} (TR)` : `[${time}] ОНОВЛЕННЯ ДОСТУПНОСТІ`];
-  if(period) lines.push(`Моніторинг: ${dateLabel(period.date)}, ${period.label}`);
+  const lines=[initial ? `Hamzabeyli - available spots\nChecked: ${tr} (TR)` : `[${time}] AVAILABILITY UPDATE`];
+  if(period) lines.push(`Monitoring: ${dateLabel(period.date)}, ${period.label}`);
   for(const date of [...new Set(free.map(o=>o.date))]) {
     const entries=free.filter(o=>o.date===date), sum=entries.reduce((a,o)=>a+o.count!,0);
-    lines.push(`\n${dateLabel(date)} — є вільні місця (${sum}):`);
-    for(const o of entries) lines.push(`  ${o.slot.baslangic}–${o.slot.bitis} — ${o.count} ${placeWord(o.count!)}`);
+    lines.push(`\n${dateLabel(date)} - available spots (${sum}):`);
+    for(const o of entries) lines.push(`  ${o.slot.baslangic}-${o.slot.bitis} - ${o.count} ${placeWord(o.count!)}`);
   }
-  if(!free.length && !snapshot.incomplete) lines.push('\nВільних місць немає.');
-  if(snapshot.incomplete) lines.push('\nУвага: перевірка неповна; деякі дані невідомі або недоступні.');
+  if(!free.length && !snapshot.incomplete) lines.push('\nNo available spots.');
+  if(snapshot.incomplete) lines.push('\nWarning: check is incomplete; some data is unknown or unavailable.');
   if(changes.length) {
-    lines.push('\nЗміни:');
-    for(const c of changes) lines.push(`  ${dateLabel(c.date)} ${c.slot.baslangic}–${c.slot.bitis}: ${c.before} → ${c.after}${c.before===0?' (новий вільний інтервал)':c.after===0?' (місця закінчилися)':''}`);
-    for(const c of changes.filter(c=>c.before>0 && c.after>c.before)) lines.push(`\nЗ'ЯВИЛИСЯ ДОДАТКОВІ МІСЦЯ! ${dateLabel(c.date)} ${c.slot.baslangic}–${c.slot.bitis}: було ${c.before}, стало ${c.after}, додалося ${c.after-c.before} ${placeWord(c.after-c.before)}.`);
+    lines.push('\nChanges:');
+    for(const c of changes) lines.push(`  ${dateLabel(c.date)} ${c.slot.baslangic}-${c.slot.bitis}: ${c.before} -> ${c.after}${c.before===0?' (new open slot)':c.after===0?' (sold out)':''}`);
+    for(const c of changes.filter(c=>c.before>0 && c.after>c.before)) lines.push(`\nADDITIONAL SPOTS AVAILABLE! ${dateLabel(c.date)} ${c.slot.baslangic}-${c.slot.bitis}: was ${c.before}, now ${c.after} (+${c.after-c.before} ${placeWord(c.after-c.before)}).`);
   }
   return lines.join('\n');
 }

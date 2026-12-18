@@ -214,7 +214,7 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
       }
     });
 
-    const answers = [day1, '15:00', '18:00', 'AA1234BB', 'так', 'AA5678XX', 'так', '1', '26TR000001', '5', '2', 'UA', '671234567', 'так', ''];
+    const answers = [day1, '15:00', '18:00', 'AA1234BB', 'y', 'AA5678XX', 'y', '1', '26TR000001', '5', '2', 'UA', '671234567', 'y', ''];
     await main(dir, async () => browser, makeTerminal(answers));
     await driver;
     logSpy.mockRestore();
@@ -234,16 +234,16 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
     const logText = readFileSync(join(dir, 'logs', 'monitor.log'), 'utf8');
     expect(logText).toContain('INITIALIZING');
     expect(logText).toContain('PREPARING_FORM');
-    expect(logText).toContain('Форму заповнено та перевірено за');
-    expect(logText).toContain('Перевірку Turnstile пройдено за');
+    expect(logText).toContain('Form filled and verified in');
+    expect(logText).toContain('Turnstile check passed in');
     expect(logText).toContain('AWAITING_CONFIRMATION');
     expect(logText).toContain('SUBMISSION_PENDING');
-    expect(logText).toContain('Запит Baslat завершено за');
+    expect(logText).toContain('Baslat request completed in');
     expect(logText).toContain('HOLD_ACTIVE');
     expect(logText).toContain('VERIFYING_OTP');
-    expect(logText).toContain('Запит Dogrula завершено за');
+    expect(logText).toContain('Dogrula request completed in');
     expect(logText).toContain('BOOKED');
-    expect(logText).toContain('Номер запису: HB-');
+    expect(logText).toContain('Booking number: HB-');
     expect(logText).toContain('WAIT_ENDED reason=booked');
 
     const records = readMetricsJsonl(dir);
@@ -311,7 +311,7 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
       }
     });
 
-    const answers = [day1, '15:00', '16:00', 'AA1234BB', 'ні', 'ні', '5', '2', 'UA', '671234567', 'так', 'ні'];
+    const answers = [day1, '15:00', '16:00', 'AA1234BB', 'n', 'n', '5', '2', 'UA', '671234567', 'y', 'n'];
     await main(dir, async () => browser, makeTerminal(answers));
     await driver;
     logSpy.mockRestore();
@@ -367,7 +367,7 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
       }
     });
 
-    const answers = [day1, '15:00', '16:00', 'AA1234BB', 'ні', 'ні', '5', '2', 'UA', '671234567', 'так', 'ні'];
+    const answers = [day1, '15:00', '16:00', 'AA1234BB', 'n', 'n', '5', '2', 'UA', '671234567', 'y', 'n'];
     await main(dir, async () => browser, makeTerminal(answers));
     await driver;
     logSpy.mockRestore();
@@ -396,7 +396,7 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
     const browser = await launchWithTurnstileStub({ blockMode: 'client' });
     const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
 
-    const answers = [day1, '15:00', '18:00', 'AA1234BB', 'ні', 'ні', '5', '2', 'UA', '671234567', 'так'];
+    const answers = [day1, '15:00', '18:00', 'AA1234BB', 'n', 'n', '5', '2', 'UA', '671234567', 'y'];
     await expect(main(dir, async () => browser, makeTerminal(answers))).rejects.toThrow();
     logSpy.mockRestore();
 
@@ -437,7 +437,7 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
       }
     });
 
-    const answers = [day1, '15:00', '18:00', 'AA1234BB', 'ні', 'ні', '5', '2', 'UA', '671234567', 'так'];
+    const answers = [day1, '15:00', '18:00', 'AA1234BB', 'n', 'n', '5', '2', 'UA', '671234567', 'y'];
     await expect(main(dir, async () => browser, makeTerminal(answers))).rejects.toThrow();
     await driver;
     logSpy.mockRestore();
@@ -477,7 +477,7 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
       }
     });
 
-    const answers = [day1, '15:00', '18:00', 'AA1234BB', 'ні', 'ні', '5', '2', 'UA', '671234567', 'так'];
+    const answers = [day1, '15:00', '18:00', 'AA1234BB', 'n', 'n', '5', '2', 'UA', '671234567', 'y'];
     await main(dir, async () => browser, makeTerminal(answers));
     await driver;
     logSpy.mockRestore();
@@ -541,7 +541,10 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
           await page.waitForFunction(
             () => (document.querySelector<HTMLInputElement>('[name="cf-turnstile-response"]')?.value.length ?? 0) > 0,
           );
-          // In relaxed mode, #btnGonder skips #kapiOnay dialog
+          // In relaxed mode, #inUyari is still mandatory, while #kapiOnay dialog is skipped
+          await page.locator('#btnGonder').click();
+          await page.locator('#formHata').waitFor({ state: 'visible' });
+          await page.locator('#inUyari').check();
           await page.locator('#btnGonder').click();
         })();
       } else if (msg.startsWith('HOLD_ACTIVE')) {
@@ -554,7 +557,7 @@ describe('booking:live E2E проти mock_site (stage-5)', () => {
       }
     });
 
-    const answers = [day1, '15:00', '18:00', 'AA1234BB', 'ні', 'ні', '5', '2', 'UA', '671234567', 'так', ''];
+    const answers = [day1, '15:00', '18:00', 'AA1234BB', 'n', 'n', '5', '2', 'UA', '671234567', 'y', ''];
     await main(dir, async () => browser, makeTerminal(answers));
     await driver;
     logSpy.mockRestore();
