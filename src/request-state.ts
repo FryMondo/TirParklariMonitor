@@ -74,7 +74,8 @@ export function openRequestState(dir = 'data', options?: OpenRequestStateOptions
   let db: DatabaseSync | undefined;
   try {
     const state = db = new DatabaseSync(join(dir,'request-state.db'));
-    state.exec(`PRAGMA synchronous=FULL;
+    state.exec(`PRAGMA journal_mode=WAL;
+      PRAGMA synchronous=FULL;
       PRAGMA busy_timeout=5000;
       CREATE TABLE IF NOT EXISTS tir_pause (id INTEGER PRIMARY KEY CHECK (id=1), value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS rate_events(at INTEGER NOT NULL);

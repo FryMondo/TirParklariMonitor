@@ -1,1 +1,1 @@
-{"compilerOptions":{"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","strict":true,"noEmit":true,"types":["node"]},"include":["src/**/*.ts","tg_bot/**/*.ts","cli/**/*.ts","mock_site/**/*.ts","tests/**/*.ts"]}
+{"compilerOptions":{"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","strict":true,"skipLibCheck":true,"noEmit":true,"types":["node"]},"include":["src/**/*.ts","tg_bot/**/*.ts","cli/**/*.ts","mock_site/**/*.ts","tests/**/*.ts"]}

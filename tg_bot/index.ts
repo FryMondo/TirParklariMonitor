@@ -64,7 +64,8 @@ async function main():Promise<void> {
     repository.invalidateAfterRestart();
     const notifications = new Notifications(repository, bot.api, logger, Date.now, metrics);
     const monitor = new SharedMonitor(repository, logger, { ...config, respectRetryAfter: appConfig.respectRetryAfter, backoff: appConfig.isReal }, controller.signal, undefined, undefined, async t => {
-      await bot.api.sendMessage(t.chat_id, `⏱ ${trackingLabel(t)} завершено: вибраний період минув.`);
+      notifications.enqueueExpired(t.user_id, `⏱ ${trackingLabel(t)} завершено: вибраний період минув.`);
+      run(() => notifications.flush());
     }, coordinator, () => run(() => notifications.flush()), metrics);
     const tasks = new Set<Promise<unknown>>();
     const run = (fn: () => Promise<unknown>) => {

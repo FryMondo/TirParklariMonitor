@@ -6,22 +6,50 @@ import { formatError, Logger } from '../src/logger.js';
 import { chunks, formatAvailability, SharedMonitor, trackingLabel } from './monitor.js';
 import { Notifications } from './notifications.js';
 
-type Draft={step:'DATE'|'PERIOD'|'CONFIRM';date?:string;period?:Period};
+export const DRAFT_TTL_MS = 30 * 60 * 1000;
+export type MakeBotOptions = { isReal?: boolean; draftTtlMs?: number };
+
+type Draft={step:'DATE'|'PERIOD'|'CONFIRM';date?:string;period?:Period;updatedAt:number};
 const keyboard=new Keyboard().text('🔍 Перевірити місця').text('🌍 Відстежувати всі дні').row().text('📅 Відстежувати період').text('📋 Мої відстеження').resized();
 function describe(t:Tracking):string {return `${t.type==='GENERAL'?'🌍':'📅'} ${trackingLabel(t)}`;}
-export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMonitor,notifications:Notifications,defaultUrgent:boolean,now:()=>Date=()=>new Date(),schedule:(fn:()=>Promise<void>)=>void=fn=>{void fn().catch((err)=>logger.error('tg_bot',`Cycle or delivery error: ${formatError(err)}.`));}):Bot {
+export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMonitor,notifications:Notifications,defaultUrgent:boolean,now:()=>Date=()=>new Date(),schedule:(fn:()=>Promise<void>)=>void=fn=>{void fn().catch((err)=>logger.error('tg_bot',`Cycle or delivery error: ${formatError(err)}.`));},options?:MakeBotOptions):Bot {
   const drafts=new Map<number,Draft>();
+  const draftTtlMs=options?.draftTtlMs??DRAFT_TTL_MS;
+  const isRealMode=options?.isReal??true;
+  function pruneDrafts(nowMs:number) {
+    for(const [id,entry] of drafts) if(nowMs-entry.updatedAt>=draftTtlMs) drafts.delete(id);
+  }
+  function getDraft(telegramUserId:number):Draft|undefined {
+    const nowMs=now().valueOf();
+    pruneDrafts(nowMs);
+    return drafts.get(telegramUserId);
+  }
+  function setDraft(telegramUserId:number,draft:Omit<Draft,'updatedAt'>) {
+    const nowMs=now().valueOf();
+    pruneDrafts(nowMs);
+    drafts.set(telegramUserId,{...draft,updatedAt:nowMs});
+  }
   function user(ctx:Context):number {return repo.userId(ctx.from!.id)!;}
   async function sendLong(ctx:Context,text:string) {for(const part of chunks(text))await ctx.reply(part);}
   function kick() {schedule(async()=>{await monitor.cycle();await notifications.flush();});}
   async function menu(ctx:Context) {await ctx.reply('Оберіть дію:',{reply_markup:keyboard});}
   bot.use(async(ctx,next)=>{
     if(ctx.chat?.type!=='private'||!ctx.from)return;
-    const created=repo.register(ctx.from!.id,ctx.chat.id,now().valueOf());
+    const nowMs=now().valueOf();
+    pruneDrafts(nowMs);
+    const created=repo.register(ctx.from!.id,ctx.chat.id,nowMs);
     if(created)logger.write('users',`user=${repo.userId(ctx.from!.id)} action=registered`);
     await next();
   });
-  bot.command('start',async ctx=>{drafts.delete(ctx.from!.id);logger.write('users',`user=${user(ctx)} action=start`);await menu(ctx);});
+  bot.command('start',async ctx=>{
+    drafts.delete(ctx.from!.id);
+    logger.write('users',`user=${user(ctx)} action=start`);
+    if(!isRealMode) {
+      await ctx.reply('🧪 Демо-режим (Sandbox): бот працює з локальним симулятором слотів — дані оновлюються автоматично без навантаження на реальний сайт.\n\nОберіть дію:',{reply_markup:keyboard});
+      return;
+    }
+    await menu(ctx);
+  });
   bot.command('menu',async ctx=>{drafts.delete(ctx.from!.id);logger.write('users',`user=${user(ctx)} action=menu`);await menu(ctx);});
   bot.command('cancel',async ctx=>{drafts.delete(ctx.from!.id);logger.write('users',`user=${user(ctx)} action=cancel`);await ctx.reply('Введення скасовано.');await menu(ctx);});
   bot.hears('🔍 Перевірити місця',async ctx=>{
@@ -37,7 +65,7 @@ export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMoni
     logger.write('users',`user=${uid} tracking=${id} action=tracking_created type=GENERAL`);
     await ctx.reply('Створено загальне відстеження. Початковий стан надійде після перевірки.');kick();
   });
-  bot.hears('📅 Відстежувати період',async ctx=>{drafts.set(ctx.from!.id,{step:'DATE'});await ctx.reply(`Введіть дату у форматі DD.MM.YYYY, наприклад ${dateLabel(istanbulDate(now()))}, або /cancel.`);});
+  bot.hears('📅 Відстежувати період',async ctx=>{setDraft(ctx.from!.id,{step:'DATE'});await ctx.reply(`Введіть дату у форматі DD.MM.YYYY, наприклад ${dateLabel(istanbulDate(now()))}, або /cancel.`);});
   bot.hears('📋 Мої відстеження',async ctx=>{
     drafts.delete(ctx.from!.id);await monitor.sweepExpired();const uid=user(ctx), list=repo.list(uid);
     if(!list.length){await ctx.reply('У вас немає активних відстежень.');return;}
@@ -50,7 +78,7 @@ export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMoni
     }
   });
   bot.on('callback_query:data',async ctx=>{
-    const value=ctx.callbackQuery.data, uid=user(ctx), draft=drafts.get(ctx.from!.id);
+    const value=ctx.callbackQuery.data, uid=user(ctx), draft=getDraft(ctx.from!.id);
     await ctx.answerCallbackQuery();
     if(value==='cancel'){drafts.delete(ctx.from!.id);await ctx.reply('Введення скасовано.');return;}
     if(value==='retry_alerts') {const count=repo.retryUncertain(uid);logger.write('users',`user=${uid} action=notifications_retry count=${count}`);await ctx.reply(`Заплановано повторних надсилань: ${count}.`);schedule(async()=>{await notifications.flush();});return;}
@@ -79,20 +107,20 @@ export function makeBot(bot:Bot,repo:Repository,logger:Logger,monitor:SharedMoni
     await sendLong(ctx,formatAvailability(await monitor.getDates(dates),now(),t));
   });
   bot.on('message:text',async ctx=>{
-    const draft=drafts.get(ctx.from!.id); if(!draft){await menu(ctx);return;}
+    const draft=getDraft(ctx.from!.id); if(!draft){await menu(ctx);return;}
     try {
       if(draft.step==='DATE') {
         let date: string;
         try { date = parseDateInput(ctx.message.text); } catch { throw new Error('Введіть дійсну дату у форматі DD.MM.YYYY.'); }
         if(date<istanbulDate(now()))throw new Error('Минула дата недоступна.');
-        drafts.set(ctx.from!.id,{step:'PERIOD',date});await ctx.reply('Введіть період HH:mm-HH:mm, наприклад 18:00-24:00.');return;
+        setDraft(ctx.from!.id,{step:'PERIOD',date});await ctx.reply('Введіть період HH:mm-HH:mm, наприклад 18:00-24:00.');return;
       }
       if(draft.step==='PERIOD') {
         let p: Period;
         try { p = parsePeriod(draft.date!,ctx.message.text); } catch { throw new Error('Введіть коректний період у форматі HH:mm-HH:mm (початок має бути раніше завершення).'); }
         const today=istanbulDate(now());
         if(p.date<today || (p.date===today&&p.end<=clockMinutes(now())))throw new Error('Дата або період уже минули.');
-        drafts.set(ctx.from!.id,{step:'CONFIRM',period:p});
+        setDraft(ctx.from!.id,{step:'CONFIRM',period:p});
         const note=p.date===today&&p.start<=clockMinutes(now())?'\nПеріод уже почався: відстежуються лише інтервали, що ще не почалися.':'';
         await ctx.reply(`📅 Нове відстеження\nДата: ${dateLabel(p.date)}\nЧас: ${p.label}\nСтоянка: Hamzabeyli\nГучне сповіщення: ${defaultUrgent?'увімкнено':'вимкнено'}${note}`,{reply_markup:new InlineKeyboard().text('Створити відстеження','create').row().text('Скасувати','cancel')});
       } else await ctx.reply('Підтвердіть створення кнопкою або /cancel.');

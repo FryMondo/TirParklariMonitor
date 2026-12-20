@@ -6,10 +6,11 @@ import { Bot, GrammyError } from 'grammy';
 import { parseResponse, type Slot } from '../src/model.js';
 import { HttpError, type fetchDate } from '../src/http.js';
 import { Repository, type Delivery } from '../tg_bot/database.js';
+import { DatabaseSync } from 'node:sqlite';
 import { Logger } from '../src/logger.js';
 import { eligible, expired, formatAvailability, pollTickMs, SharedMonitor } from '../tg_bot/monitor.js';
 import { Notifications } from '../tg_bot/notifications.js';
-import { makeBot } from '../tg_bot/bot.js';
+import { makeBot, DRAFT_TTL_MS } from '../tg_bot/bot.js';
 import { parsePeriod } from '../src/view.js';
 import { RequestCoordinator } from '../src/request-coordinator.js';
 import { openRequestState } from '../src/request-state.js';
@@ -399,6 +400,97 @@ describe('Доставка Telegram',()=>{
     expect(lines.find(l=>l.name==='telegram_deliveries_total')).toMatchObject({value:1,tags:{kind:'CHANGE',result:'sent'}});
     x.repo.close();
   });
+  it.each(['grammy', 'plain'] as const)('при Telegram 403 Forbidden (%s) деактивує трекінги користувача, чистить його чергу і не блокує інших',async variant=>{
+    const x=setup(),blocked=addUser(x.repo,101),active=addUser(x.repo,202),ts=x.now().valueOf();
+    const b1=x.repo.create(blocked,'GENERAL',null,null,null,'ACTIVE',false,ts);
+    const b2=x.repo.create(blocked,'PERIOD','2026-11-04',12*60,14*60,'ACTIVE',false,ts);
+    const a1=x.repo.create(active,'GENERAL',null,null,null,'ACTIVE',false,ts);
+    x.repo.enqueue(b1,'CHANGE','blocked-1','k1',ts);
+    x.repo.enqueue(b2,'CHANGE','blocked-2','k2',ts);
+    x.repo.enqueue(a1,'CHANGE','active-1','k3',ts);
+    const err403=variant==='grammy'
+      ? new GrammyError('Forbidden',{ok:false,error_code:403,description:'Forbidden: bot was blocked by the user'},'sendMessage',{})
+      : Object.assign(new Error('Forbidden: bot was blocked by the user'),{error_code:403});
+    const sender={
+      sendMessage:vi.fn(async(chat:number)=>{if(chat===101)throw err403;return {message_id:99};}),
+      deleteMessage:vi.fn(async()=>true),
+    };
+    await new Notifications(x.repo,sender,x.logger,()=>ts).flush();
+    expect(x.repo.list(blocked)).toHaveLength(0);
+    expect(x.repo.uncertainCount(blocked)).toBe(0);
+    expect(x.repo.db.prepare('SELECT COUNT(*) AS n FROM deliveries WHERE user_id=?').get(blocked)?.n).toBe(0);
+    expect(x.repo.list(active)).toHaveLength(1);
+    expect(sender.sendMessage).toHaveBeenCalledTimes(2);
+    expect(sender.sendMessage).toHaveBeenLastCalledWith(202,'active-1');
+    const usersLog=readFileSync(join(x.dir,'logs','users.log'),'utf8');
+    expect(usersLog).toContain('action=user_blocked_bot removed_trackings=2 cleared_deliveries=2');
+    x.repo.close();
+  });
+  it('ставить onExpire-сповіщення в чергу Notifications із підтримкою 429 retry_after та 403',async()=>{
+    const x=setup(),u1=addUser(x.repo,10),u2=addUser(x.repo,20);
+    let ts=x.now().valueOf();
+    const error429=new GrammyError('limited',{ok:false,error_code:429,description:'retry',parameters:{retry_after:15}},'sendMessage',{});
+    const error403=new GrammyError('blocked',{ok:false,error_code:403,description:'bot was blocked'},'sendMessage',{});
+    const u2Track=x.repo.create(u2,'GENERAL',null,null,null,'ACTIVE',false,ts);
+    const sender={
+      sendMessage:vi.fn()
+        .mockRejectedValueOnce(error429)
+        .mockResolvedValueOnce({message_id:1})
+        .mockRejectedValueOnce(error403),
+      deleteMessage:vi.fn(async()=>true),
+    };
+    const n=new Notifications(x.repo,sender,x.logger,()=>ts);
+    try {
+      n.enqueueExpired(u1,'⏱ Період завершено.');
+      n.enqueueExpired(u2,'⏱ Інший період завершено.');
+      await n.flush();
+      expect(sender.sendMessage).toHaveBeenCalledTimes(1);
+      expect(x.repo.rateLimitedUntil(ts)).toBe(ts+15000);
+      await n.flush();
+      expect(sender.sendMessage).toHaveBeenCalledTimes(1);
+      ts+=15000;
+      await n.flush();
+      expect(sender.sendMessage).toHaveBeenCalledTimes(3);
+      expect(x.repo.list(u2)).toHaveLength(0);
+      expect(x.repo.get(u2Track,u2)).toBeUndefined();
+      expect(x.repo.db.prepare('SELECT COUNT(*) AS n FROM deliveries').get()?.n).toBe(0);
+    } finally {x.repo.close();}
+  });
+  it('виконує прямий пошук Repository.get(id, userId) і мігрує схему SQLite v1 -> v2 зі збереженням доставок',()=>{
+    const x=setup(),u1=addUser(x.repo,1),u2=addUser(x.repo,2);
+    const t1=x.repo.create(u1,'GENERAL',null,null,null,'ACTIVE',false,0);
+    expect(x.repo.get(t1)).toMatchObject({id:t1,user_id:u1});
+    expect(x.repo.get(t1,u1)).toMatchObject({id:t1,user_id:u1});
+    expect(x.repo.get(t1,u2)).toBeUndefined();
+    expect(x.repo.get(99999,u1)).toBeUndefined();
+    x.repo.close();
+
+    const v1Dir=mkdtempSync(join(tmpdir(),'telegram-v1-'));dirs.push(v1Dir);
+    const v1Path=join(v1Dir,'legacy.db');
+    const raw=new DatabaseSync(v1Path);
+    raw.exec(`PRAGMA foreign_keys=ON;
+      CREATE TABLE users (id INTEGER PRIMARY KEY, telegram_user_id INTEGER NOT NULL UNIQUE, chat_id INTEGER NOT NULL, created_at INTEGER NOT NULL, last_active INTEGER NOT NULL);
+      CREATE TABLE trackings (id INTEGER PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE, type TEXT NOT NULL CHECK(type IN ('GENERAL','PERIOD')), date TEXT, start INTEGER, end INTEGER, status TEXT NOT NULL CHECK(status IN ('ACTIVE','WAITING_FOR_DATE')), urgent INTEGER NOT NULL DEFAULT 0, initialized INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL);
+      CREATE UNIQUE INDEX one_general ON trackings(user_id) WHERE type='GENERAL';
+      CREATE INDEX tracking_user ON trackings(user_id); CREATE INDEX tracking_status_date ON trackings(status,date);
+      CREATE TABLE slot_states (tracking_id INTEGER NOT NULL REFERENCES trackings(id) ON DELETE CASCADE, date TEXT NOT NULL, start TEXT NOT NULL, end TEXT NOT NULL, count INTEGER NOT NULL, comparable INTEGER NOT NULL, checked_at INTEGER NOT NULL, PRIMARY KEY(tracking_id,date,start,end));
+      CREATE TABLE notification_messages (tracking_id INTEGER NOT NULL REFERENCES trackings(id) ON DELETE CASCADE, chat_id INTEGER NOT NULL, slot_key TEXT NOT NULL, message_id INTEGER NOT NULL, sent_at INTEGER NOT NULL, PRIMARY KEY(tracking_id,chat_id,slot_key));
+      CREATE TABLE deliveries (id INTEGER PRIMARY KEY, tracking_id INTEGER NOT NULL REFERENCES trackings(id) ON DELETE CASCADE, kind TEXT NOT NULL, text TEXT NOT NULL, slot_key TEXT, created_at INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, next_at INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'PENDING');
+      CREATE INDEX delivery_pending ON deliveries(status,next_at,id);
+      INSERT INTO users VALUES(1,111,111,0,0);
+      INSERT INTO trackings VALUES(1,1,'GENERAL',NULL,NULL,NULL,'ACTIVE',0,1,0,0);
+      INSERT INTO deliveries(id,tracking_id,kind,text,slot_key,created_at) VALUES(7,1,'CHANGE','kept','k1',100);
+      PRAGMA user_version=1;`);
+    raw.close();
+
+    const migrated=new Repository(v1Path);
+    try {
+      expect((migrated.db.prepare('PRAGMA user_version').get() as {user_version:number}).user_version).toBe(2);
+      expect(migrated.pending(1000)).toEqual([expect.objectContaining({id:7,tracking_id:1,user_id:1,chat_id:111,text:'kept'})]);
+      migrated.enqueueUser(1,'EXPIRED','done',200);
+      expect(migrated.pending(1000)).toHaveLength(2);
+    } finally {migrated.close();}
+  });
 });
 
 describe('Telegram UI через mock Bot API',()=>{
@@ -435,5 +527,37 @@ describe('Telegram UI через mock Bot API',()=>{
     await callback(10,`u:${tracking.id}`);expect(repo.get(tracking.id)?.urgent).toBe(1);
     await callback(10,`yes:${tracking.id}`);expect(repo.get(tracking.id)).toBeUndefined();
     expect(sent.every(text=>!/відстеження\s*#\d+/iu.test(text))).toBe(true);repo.close();
+  });
+
+  it('очищає протерміновані drafts після TTL (30 хв)',async()=>{
+    const {repo,logger,now,clock}=setup();
+    const bot=new Bot('123:fake',{botInfo:{id:123,is_bot:true,first_name:'Test',username:'test_bot',can_join_groups:true,can_read_all_group_messages:false,supports_inline_queries:false,can_connect_to_business:false,has_main_web_app:false,has_topics_enabled:false,allows_users_to_create_topics:false,can_manage_bots:false,supports_join_request_queries:false}});
+    const sent:string[]=[];
+    bot.api.config.use(async (_prev,method,payload)=>{
+      if(method==='sendMessage') {const p=payload as {chat_id:number;text:string};sent.push(p.text);return {ok:true,result:{message_id:sent.length,date:0,chat:{id:p.chat_id,type:'private'},text:p.text}} as never;}
+      return {ok:true,result:true} as never;
+    });
+    const monitor=new SharedMonitor(repo,logger,cfg,new AbortController().signal,vi.fn() as unknown as typeof fetchDate,now);
+    const notifications=new Notifications(repo,bot.api,logger,()=>now().valueOf());
+    makeBot(bot,repo,logger,monitor,notifications,false,now,()=>{});
+    let update=0;
+    const msg=async(user:number,text:string)=>bot.handleUpdate({update_id:++update,message:{message_id:update,date:0,chat:{id:user,type:'private'},from:{id:user,is_bot:false,first_name:'User'},text,entities:text.startsWith('/')?[{type:'bot_command',offset:0,length:text.length}]:[]}} as never);
+    const callback=async(user:number,data:string)=>bot.handleUpdate({update_id:++update,callback_query:{id:String(update),from:{id:user,is_bot:false,first_name:'User'},chat_instance:'test',data,message:{message_id:1,date:0,chat:{id:user,type:'private'}}}} as never);
+
+    // Expire DATE draft after TTL -> text message falls back to menu
+    await msg(10,'📅 Відстежувати період');
+    clock.value=new Date(clock.value.valueOf()+DRAFT_TTL_MS);
+    await msg(10,'09.11.2026');
+    expect(sent.at(-1)).toBe('Оберіть дію:');
+
+    // Expire CONFIRM draft after TTL -> create callback reports expired confirmation
+    await msg(10,'📅 Відстежувати період');
+    await msg(10,'09.11.2026');
+    await msg(10,'18:00-24:00');
+    clock.value=new Date(clock.value.valueOf()+DRAFT_TTL_MS+1000);
+    await callback(10,'create');
+    expect(sent.at(-1)).toContain('Підтвердження застаріло');
+    expect(repo.list()).toHaveLength(0);
+    repo.close();
   });
 });

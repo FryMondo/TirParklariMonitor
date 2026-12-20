@@ -501,3 +501,20 @@ it('виконує bounded exponential backoff (cap 5 хв) із jitter, пов�
   const backoffWins = await requests.request(date, 10_000, 'background');
   expect(backoffWins.nextAt).toBe(now + 80_000);
 });
+
+it('вмикає PRAGMA journal_mode=WAL для request-state.db', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tir-wal-'));
+  const store = openRequestState(dir, { allowConcurrent: true });
+  try {
+    const db = new DatabaseSync(join(dir, 'request-state.db'));
+    try {
+      const row = db.prepare('PRAGMA journal_mode').get() as { journal_mode: string };
+      expect(row.journal_mode.toLowerCase()).toBe('wal');
+    } finally {
+      db.close();
+    }
+  } finally {
+    store.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
