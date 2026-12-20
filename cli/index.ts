@@ -145,6 +145,7 @@ async function main() {
       signal: controller.signal,
       store: requestState,
       respectRetryAfter: appConfig.respectRetryAfter,
+      backoff: appConfig.isReal,
       logger,
       metrics,
     });
@@ -189,7 +190,8 @@ async function main() {
             logger.error('http', `TLS certificate verification failed (${result.error ?? 'certificate error'}). Monitoring stopped.`);
           }
           if (result.kind === 'unauthorized' || result.kind === 'forbidden' || result.kind === 'html' || result.kind === 'content_type') {
-            logger.warn('http', `${date}: protection page or access restriction (${result.kind}) - next attempt in ${formatDuration(c.interval)}.`);
+            const waitMs = Math.max(0, (result.nextAt ?? Date.now() + c.interval) - Date.now());
+            logger.warn('http', `${date}: protection page or access restriction (${result.kind}) - next attempt in ${formatDuration(waitMs)}.`);
           }
           if (halted || stoppedByTls) {
             snapshot.failed.push(...dates.slice(i + 1));

@@ -56,4 +56,13 @@ describe('config', () => {
   it('notice повертає URL відповідно до IS_REAL', () => {
     expect(notice({ IS_REAL: 'false' })).toContain('http://localhost:8787/randevu/al?park=hamzabeyli&lang=uk');
   });
+
+  it('RESPECT_RETRY_AFTER за замовчуванням true для IS_REAL=true і false для IS_REAL=false та поважає явне перевизначення', () => {
+    expect(loadConfig({}).respectRetryAfter).toBe(true);
+    expect(loadConfig({ IS_REAL: 'true' }).respectRetryAfter).toBe(true);
+    expect(loadConfig({ IS_REAL: 'false' }).respectRetryAfter).toBe(false);
+    expect(loadConfig({ IS_REAL: 'true', RESPECT_RETRY_AFTER: 'false' }).respectRetryAfter).toBe(false);
+    expect(loadConfig({ IS_REAL: 'false', RESPECT_RETRY_AFTER: 'true' }).respectRetryAfter).toBe(true);
+    expect(() => loadConfig({ RESPECT_RETRY_AFTER: 'maybe' })).toThrow('RESPECT_RETRY_AFTER');
+  });
 });

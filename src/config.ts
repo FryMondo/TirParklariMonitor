@@ -100,7 +100,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     mockPort,
     targetBaseUrl: real ? realBaseUrl : mockBaseUrl,
     logLevel: parseLogLevel(env),
-    respectRetryAfter: parseBoolean(env, 'RESPECT_RETRY_AFTER', false),
+    respectRetryAfter: parseBoolean(env, 'RESPECT_RETRY_AFTER', real),
     turnstile: {
       siteKey: (env.TURNSTILE_SITE_KEY ?? '').trim(),
       secretKey: (env.TURNSTILE_SECRET_KEY ?? '').trim(),

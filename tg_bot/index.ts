@@ -56,13 +56,14 @@ async function main():Promise<void> {
       signal: controller.signal,
       store: requestState,
       respectRetryAfter: appConfig.respectRetryAfter,
+      backoff: appConfig.isReal,
       logger,
       metrics,
     });
     const repository = repo = new Repository(dbPath);
     repository.invalidateAfterRestart();
     const notifications = new Notifications(repository, bot.api, logger, Date.now, metrics);
-    const monitor = new SharedMonitor(repository, logger, { ...config, respectRetryAfter: appConfig.respectRetryAfter }, controller.signal, undefined, undefined, async t => {
+    const monitor = new SharedMonitor(repository, logger, { ...config, respectRetryAfter: appConfig.respectRetryAfter, backoff: appConfig.isReal }, controller.signal, undefined, undefined, async t => {
       await bot.api.sendMessage(t.chat_id, `⏱ ${trackingLabel(t)} завершено: вибраний період минув.`);
     }, coordinator, () => run(() => notifications.flush()), metrics);
     const tasks = new Set<Promise<unknown>>();

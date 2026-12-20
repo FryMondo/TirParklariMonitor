@@ -433,3 +433,71 @@ it('блокує паралельний запуск у real-режимі та �
     rmSync(mockDir, { recursive: true, force: true });
   }
 });
+
+it('виконує bounded exponential backoff (cap 5 хв) із jitter, поважає max(backoff, Retry-After) і скидає лічильник після 200 OK', async () => {
+  let now = start;
+  let failure: HttpError | undefined = new HttpError('HTTP 503', 503, 0, true);
+  let rand = 0.5;
+  const client = vi.fn(async (day: string) => {
+    if (failure) throw failure;
+    return data(day);
+  });
+  const requests = new RequestCoordinator({
+    timeout: 1000,
+    delay: 0,
+    signal,
+    client,
+    backoff: true,
+    respectRetryAfter: true,
+    now: () => now,
+    random: () => rand,
+  });
+
+  // 10s -> 20s -> 40s -> 80s -> 160s -> 300s -> 300s (cap 5 min)
+  const expected = [10_000, 20_000, 40_000, 80_000, 160_000, 300_000, 300_000];
+  const errors: HttpError[] = [
+    new HttpError('HTTP 503', 503, 0, true),
+    new HttpError('HTTP 429', 429, 0),
+    new HttpError('HTML page', 200, 0, false, false, 'html'),
+    new HttpError('network error', 0, 0, true, false, 'network'),
+    new HttpError('HTTP 500', 500, 0, true),
+    new HttpError('HTTP 503', 503, 0, true),
+    new HttpError('HTTP 503', 503, 0, true),
+  ];
+  for (let i = 0; i < expected.length; i++) {
+    failure = errors[i];
+    const res = await requests.request(date, 10_000, 'background');
+    expect(res.nextAt).toBe(now + expected[i]);
+    now = res.nextAt!;
+  }
+
+  // Successful response resets streak back to base interval
+  failure = undefined;
+  const recovered = await requests.request(date, 10_000, 'background');
+  expect(recovered.state).toBe('fresh');
+  now = recovered.nextAt!;
+
+  // Jitter -15% (random=0) and +15% (random=1), still capped at 300_000
+  failure = new HttpError('HTTP 503', 503, 0, true);
+  rand = 0;
+  const lowJitter = await requests.request(date, 10_000, 'background');
+  expect(lowJitter.nextAt).toBe(now + 8_500);
+  now = lowJitter.nextAt!;
+
+  rand = 1;
+  const highJitter = await requests.request(date, 10_000, 'background');
+  expect(highJitter.nextAt).toBe(now + 23_000);
+  now = highJitter.nextAt!;
+
+  // Retry-After larger than backoff wins (streak 3 -> 40s backoff vs 120s Retry-After)
+  rand = 0.5;
+  failure = new HttpError('HTTP 429', 429, 120_000);
+  const retryWins = await requests.request(date, 10_000, 'background');
+  expect(retryWins.nextAt).toBe(now + 120_000);
+  now = retryWins.nextAt!;
+
+  // Backoff larger than Retry-After wins (streak 4 -> 80s backoff vs 5s Retry-After)
+  failure = new HttpError('HTTP 429', 429, 5_000);
+  const backoffWins = await requests.request(date, 10_000, 'background');
+  expect(backoffWins.nextAt).toBe(now + 80_000);
+});

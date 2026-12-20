@@ -7,7 +7,7 @@ import { Repository, type Tracking, type StoredSlot } from './database.js';
 import { Logger } from '../src/logger.js';
 
 import { localSignal, MetricsRecorder, notice } from '../src/metrics.js';
-export type MonitorConfig = { interval: number; timeout: number; delay: number; periodInterval?: number; respectRetryAfter?: boolean };
+export type MonitorConfig = { interval: number; timeout: number; delay: number; periodInterval?: number; respectRetryAfter?: boolean; backoff?: boolean };
 export function pollTickMs(config: MonitorConfig): number {
   return Math.min(1000, config.interval, config.periodInterval ?? config.interval);
 }
@@ -114,6 +114,7 @@ export class SharedMonitor {
       logger,
       metrics,
       respectRetryAfter: config.respectRetryAfter,
+      backoff: config.backoff,
     });
     this.requests.onOutcome(outcome=>{
       this.pending.push(outcome);

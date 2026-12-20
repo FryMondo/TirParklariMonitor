@@ -167,6 +167,7 @@ export async function main(
       store: storage,
       signal,
       respectRetryAfter: appConfig.respectRetryAfter,
+      backoff: appConfig.isReal,
       logger,
       metrics,
     });

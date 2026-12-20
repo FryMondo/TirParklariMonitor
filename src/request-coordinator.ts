@@ -8,6 +8,20 @@ import { classify, contradictoryTotals, missingCoverage } from './model.js';
 import { placeWord } from './view.js';
 
 const MAX_DATE = 8_640_000_000_000_000;
+const DEFAULT_BACKOFF_MAX_MS = 300_000;
+const DEFAULT_BACKOFF_JITTER = 0.15;
+
+function isBackoffError(error: HttpError): boolean {
+  return (
+    error.status === 429 ||
+    error.status >= 500 ||
+    error.kind === 'rate_limit' ||
+    error.kind === 'server' ||
+    error.kind === 'html' ||
+    error.kind === 'network' ||
+    error.kind === 'timeout'
+  );
+}
 
 export type Pause = {
   reason: 'rate_limit' | 'protection' | 'tls';
@@ -69,6 +83,7 @@ type Entry = {
   completedAt?: number;
   gapAt?: number;
   restored?: boolean;
+  backoffFailures?: number;
 };
 
 type Options = {
@@ -77,6 +92,10 @@ type Options = {
   signal: AbortSignal;
   store?: PauseStore;
   respectRetryAfter?: boolean;
+  backoff?: boolean;
+  backoffMaxMs?: number;
+  backoffJitter?: number;
+  random?: () => number;
   logger?: Logger;
   metrics?: MetricsRecorder;
   log?: (line: string) => void;
@@ -98,6 +117,7 @@ export class RequestCoordinator {
   private readonly listeners = new Set<(outcome: Outcome) => void>();
   private readonly now: () => number;
   private readonly wait: NonNullable<Options['wait']>;
+  private readonly random: () => number;
   readonly stats = { requests: 0, successes: 0, limited: 0, errors: 0, cacheHits: 0, deduplicated: 0 };
 
   constructor(private readonly options: Options) {
@@ -106,6 +126,7 @@ export class RequestCoordinator {
     this.globalGapAt = -Infinity;
     this.now = options.now ?? Date.now;
     this.wait = options.wait ?? ((ms, signal) => sleep(ms, undefined, { signal }));
+    this.random = options.random ?? Math.random;
     const journal = options.store?.journal;
     if (journal) {
       this.storedDay = istanbulDate(new Date(this.now()));
@@ -313,6 +334,7 @@ export class RequestCoordinator {
       entry.success = { data, at: completed, partial };
       entry.completedAt = completed;
       entry.failure = undefined;
+      entry.backoffFailures = 0;
       entry.restored = false;
       this.stats.successes++;
       if (this.pause) {
@@ -352,14 +374,24 @@ export class RequestCoordinator {
   }
 
   private recordFailure(date: string, entry: Entry, started: number, interval: number, cause: unknown) {
-    const { delay, metrics, respectRetryAfter } = this.options;
+    const { delay, metrics, respectRetryAfter, backoff } = this.options;
     const error = cause instanceof HttpError ? cause : new HttpError('Failed to check availability.');
     const completed = this.now();
     const count = (entry.failure?.count ?? 0) + 1;
-    const retry =
-      respectRetryAfter && error.retryAfterMs > 0
-        ? Math.max(delay, interval, error.retryAfterMs)
-        : Math.max(delay, interval);
+    const base = Math.max(delay, interval);
+    let retry = base;
+    if (backoff && isBackoffError(error)) {
+      const streak = (entry.backoffFailures ?? 0) + 1;
+      entry.backoffFailures = streak;
+      const maxBackoff = Math.max(base, this.options.backoffMaxMs ?? DEFAULT_BACKOFF_MAX_MS);
+      const jitter = this.options.backoffJitter ?? DEFAULT_BACKOFF_JITTER;
+      const exp = Math.min(maxBackoff, base * 2 ** Math.min(streak - 1, 20));
+      const factor = jitter > 0 ? 1 + (this.random() * 2 - 1) * jitter : 1;
+      retry = Math.min(maxBackoff, Math.max(delay, Math.round(exp * factor)));
+    }
+    if (respectRetryAfter && error.retryAfterMs > 0) {
+      retry = Math.max(retry, error.retryAfterMs);
+    }
 
     entry.completedAt = completed;
     entry.gapAt = completed;
