@@ -7,7 +7,46 @@
 [![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)](./docker-compose.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-An availability monitoring and automated booking-preparation system for the **Hamzabeyli** TIR parking (`tirparklari.com.tr`). It includes a multi-user Telegram bot, console CLI tools, a Playwright-based live booking assistant, and a local Mock site with an `/admin` panel, real-data Proxy, fault injection, and Cloudflare Turnstile support.
+A fault-tolerant **real-time slot availability monitor, multi-user Telegram bot, CLI toolkit, and local mock/fault-injection testbed** for the **Hamzabeyli** TIR parking (`tirparklari.com.tr`). Built with Node.js, strict TypeScript, built-in `node:sqlite` (WAL transactional outbox), `grammY`, Zod, Playwright, and Docker Compose (ARM64-ready).
+
+## Architecture Overview
+
+```mermaid
+flowchart LR
+  API["External API / mock_site<br/>(IS_REAL switch)"] -->|"GET availability (JSON / faults)"| RC["RequestCoordinator<br/>(FIFO, dedup, TTL, backoff)"]
+  RC -->|"Zod + 3-state diffing"| SM["SharedMonitor<br/>(Europe/Istanbul)"]
+  RC -.->|"snapshots & lock"| RS[("request-state.db<br/>(SQLite WAL)")]
+  SM -->|"transactional outbox"| DB[("monitor.db<br/>(SQLite WAL)")]
+  DB -->|"429 / 403 / UNCERTAIN"| NF["Notifications Queue"]
+  NF --> TG["grammY Telegram Bot<br/>(private chats)"]
+```
+
+## Screenshots
+
+| Check Availability | Live Slot Notifications | Mock `/admin` Panel (Faults & Slots) |
+| :---: | :---: | :---: |
+| ![Check availability](./tg_bot/screenshots/02-check-availability.jpg) | ![Slot notifications](./tg_bot/screenshots/05-notifications.jpg) | ![Admin panel slots tab](./mock_site/screenshots/04-admin-tab-slots.jpg) |
+
+## Scope, Ethics & Real vs. Mock
+
+- **Real-world production monitoring (`IS_REAL=true`):** Read-only `GET` availability monitoring was deployed on **Oracle Cloud** and used by real drivers to track open days and time windows. Requests pass through a single serialized `RequestCoordinator` with in-flight deduplication, TTL caching, `RESPECT_RETRY_AFTER=true` by default, and bounded exponential backoff (up to `5 m` with ±15% jitter) on `429`/`5xx`/HTML/network errors.
+- **Booking assistant (`booking:live`):** Strictly **mock-tested** and **human-in-the-loop** — requires a real user click (`e.isTrusted`) on border-gate confirmation, never bypasses Cloudflare Turnstile or WhatsApp OTP, and performs **no production auto-booking**.
+- **Disclaimer:** Independent, unofficial engineering project not affiliated with `tirparklari.com.tr` or TOBB/GTI.
+
+### Sandbox Demo Mode (Oracle Cloud ARM64 / Docker Compose)
+
+Run a public portfolio Telegram bot safely with **zero requests to the live site** and no exposed admin endpoint:
+
+```env
+IS_REAL=false
+MOCK_BIND=127.0.0.1
+MOCK_ADMIN_DISABLED=true
+MOCK_DEMO_LOOP_SECONDS=45
+TELEGRAM_BOT_TOKEN=<your_sandbox_bot_token>
+```
+
+- **Live Sandbox Bot:** `@your_demo_bot` *(placeholder — deploy link coming soon)*
+- **Demo Video:** *[60–90 s walkthrough placeholder — Loom / YouTube]*
 
 ## Module Documentation
 
@@ -31,8 +70,8 @@ TirParklariMonitor/
 │   ├── metrics.ts            # Timing and counter writer to logs/metrics.jsonl (NDJSON)
 │   ├── model.ts              # Zod response schema and slot classification (AVAILABLE / OCCUPIED / UNKNOWN)
 │   ├── poll-config.ts        # Polling intervals, timeouts, and request delay settings
-│   ├── request-coordinator.ts# Shared request queue, cache, deduplication, and fixed-interval retry
-│   ├── request-state.ts      # SQLite request state (request-state.db) and collector lock (collector-lock.db)
+│   ├── request-coordinator.ts# Shared request queue, cache, dedup, Retry-After & exponential backoff
+│   ├── request-state.ts      # SQLite WAL request state (request-state.db) and collector lock (collector-lock.db)
 │   ├── storage.ts            # Persistence for data/state.json and data/available_slots.txt
 │   ├── view.ts               # Snapshot, period, and console output formatting
 │   └── booking/              # Playwright helpers for booking:live and booking
@@ -42,7 +81,7 @@ TirParklariMonitor/
 │   └── public/               # Static HTML/CSS/JS interfaces (/randevu/al and /admin)
 ├── tests/                    # Vitest test suite (unit, integration, and Live Mock E2E)
 ├── .github/workflows/ci.yml  # GitHub Actions CI (typecheck, tests, Docker Compose config, docker build)
-├── Dockerfile                # Node 22 LTS slim image for mock-site, tg-bot, and cli
+├── Dockerfile                # Multi-arch (AMD64/ARM64) Node 22 slim non-root image (USER node)
 ├── docker-compose.yml        # Orchestration for mock-site, tg-bot, and profile-based cli
 ├── booking-live.cmd          # Quick Windows launcher for booking:live with UTF-8 (chcp 65001)
 ├── .env.example              # Unified environment configuration template
@@ -103,11 +142,11 @@ Edit `.env` in UTF-8 (for example, set `IS_REAL=false` to work against the local
 
 | Service | Run Mode | Notes |
 |---|---|---|
-| **`mock-site`** | Persistent (`docker compose up -d`) | Exposes `${MOCK_PORT:-8787}:${MOCK_PORT:-8787}` to host, binds `MOCK_HOST=0.0.0.0`, includes healthcheck on `GET /api/v1/mock/runtime`. |
+| **`mock-site`** | Persistent (`docker compose up -d`) | Publishes `${MOCK_BIND:-127.0.0.1}:${MOCK_PORT:-8787}:${MOCK_PORT:-8787}` (loopback-only by default for VPS safety), binds `MOCK_HOST=0.0.0.0` inside the container, supports `MOCK_ADMIN_DISABLED` and `MOCK_DEMO_LOOP_SECONDS`, and includes a healthcheck on `GET /api/v1/mock/runtime`. |
 | **`tg-bot`** | Persistent (`docker compose up -d`) | Waits for `mock-site` (`condition: service_healthy`). Inside the Docker network, `MOCK_BASE_URL` is overridden to `http://mock-site:${MOCK_PORT:-8787}`. When `IS_REAL=true`, it connects directly to `REAL_BASE_URL`. |
 | **`cli`** | On-demand (`profiles: ["cli"]`) | Invoked via `docker compose run --rm cli ...` for non-GUI commands (`once`, `start`, `watch:period`, `metrics`). |
 
-All three services mount shared volumes `./data:/app/data` and `./logs:/app/logs` and load `.env` (optional).
+All three services mount shared volumes `./data:/app/data` and `./logs:/app/logs`, run as non-root `USER node` (UID `1000`, compatible with Ubuntu ARM64 hosts like Oracle Cloud `VM.Standard.A1.Flex`), and load `.env` (optional).
 
 > **Note on `collector-lock.db`:** When `IS_REAL=true`, running two collectors concurrently in the same `data/` directory is blocked by `data/collector-lock.db`. When `IS_REAL=false` (local Mock site), concurrent access is allowed so `tg-bot` and one-off CLI commands do not conflict. `npm run metrics` only reads `logs/metrics.jsonl` and never acquires `collector-lock.db`.
 
@@ -148,13 +187,14 @@ The primary switch is **`IS_REAL`**:
 | `MOCK_BASE_URL` | `http://localhost:8787` | URL (`http` or `https`) | Base URL of the Mock site when `IS_REAL=false` |
 | `MOCK_HOST` | `localhost` | non-empty string | Host bound by `mock_site/server.ts` (overridden to `0.0.0.0` in Docker) |
 | `MOCK_PORT` | `8787` | `1..65535` | Port of the Mock site |
+| `MOCK_BIND` | `127.0.0.1` | IP address | Host interface for Docker port publishing (`127.0.0.1` keeps port 8787 private on VPS) |
 | `PARK` | `hamzabeyli` | `hamzabeyli` | Supported TIR parking location |
 | `POLL_INTERVAL_SECONDS` | `60` | `1..86400` | Polling interval for general monitoring |
 | `PERIOD_POLL_INTERVAL_SECONDS` | `10` | `1..86400` | Polling interval for period trackings (`watch:period` and Telegram) |
 | `REQUEST_TIMEOUT_SECONDS` | `10` | `1..300` | HTTP request timeout (also used by `mock_site` Proxy) |
 | `REQUEST_DELAY_MS` | `1000` (real) / `0` (mock) | `0..60000` | Minimum spacing between sequential HTTP GET requests in `RequestCoordinator` |
 | `FALLBACK_DAYS` | `4` | `1..366` | Number of days in the window starting from the current date in `Europe/Istanbul` |
-| `RESPECT_RETRY_AFTER` | `false` | `true` / `false` (`1` / `0`) | Honor server `Retry-After` header on HTTP 429 |
+| `RESPECT_RETRY_AFTER` | `true` (real) / `false` (mock) | `true` / `false` (`1` / `0`) | Honor server `Retry-After` header on HTTP 429 (explicit env value always wins) |
 | `LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` | Minimum severity written to log files |
 | `LOG_RETENTION_DAYS` | `30` | `1..3650` | Retention period in days for rotated logs and metrics |
 | `VERBOSE` | `false` | `true` / `false` (`1` / `0`) | Echoes logs to console in `cli`; enables extra diagnostics |
@@ -167,6 +207,8 @@ The primary switch is **`IS_REAL`**:
 | `TURNSTILE_SECRET_KEY` | *(empty)* | Cloudflare Secret Key | Custom Secret Key for `custom` Turnstile mode (automatically redacted in logs) |
 | `MOCK_DEFAULT_HOLD_SECONDS` | `360` | `1..86400` | Default slot hold duration (OTP timer) in `mock_site` |
 | `MOCK_DEFAULT_OTP` | `123456` | `4..8` digits | Fixed OTP code in `mock_site` |
+| `MOCK_ADMIN_DISABLED` | `false` | `true` / `false` (`1` / `0`) | Disables `/admin` and `/admin/api/*` (`404`) and blocks `proxy` mode |
+| `MOCK_DEMO_LOOP_SECONDS` | `0` | `0..86400` | Cyclically opens/closes future demo slots every N seconds (`0` = disabled) |
 
 ---
 
@@ -179,7 +221,8 @@ The primary switch is **`IS_REAL`**:
   - `UNKNOWN`: any other combination, contradictory daily totals (`gunAlinabilir`, `gunKalan`, `gunKapasite`), or missing 30-minute slots. Unknown states or API errors are never treated as spots disappearing.
 - **Timings and retries (`src/request-coordinator.ts`):**
   - The first request on startup executes **immediately** — stale saved pauses do not block startup, and a leftover `in_flight` flag in `request-state.db` is automatically cleared with a `[WARN]` log entry.
-  - On network errors or HTTP 429/5xx, the next retry is scheduled at the normal polling interval (`interval` or `periodInterval`, e.g., `10 s` / `60 s`) without exponential backoff. If `RESPECT_RETRY_AFTER=true`, a longer `Retry-After` header takes precedence.
+  - In **real mode (`IS_REAL=true`)**, consecutive `429`, `5xx`, `html`, `network`, or `timeout` errors trigger **bounded exponential backoff** starting from the polling interval, capped at **5 minutes (`300_000 ms`)** with ±15% jitter. When `RESPECT_RETRY_AFTER=true` and `Retry-After` is longer than the backoff delay, `max(backoffMs, retryAfterMs)` is used. The first valid response resets the backoff counter to `0`.
+  - In **mock mode (`IS_REAL=false`)**, retries stay at the fixed polling interval for fast deterministic testing (unless `RESPECT_RETRY_AFTER=true` is explicitly set).
 - **TLS and system certificates:** All network-enabled npm scripts (`start`, `once`, `watch:period`, `bot`, `booking`, `booking:live`, `mock:site`) run with Node.js `--use-system-ca` so system trusted certificates are used (including for `mock_site` Proxy on Windows). `NODE_EXTRA_CA_CERTS` is also supported. On `fetch()` errors, the logger unwraps the full `err.cause` chain (`code` + `message`).
 
 ---
