@@ -65,4 +65,18 @@ describe('config', () => {
     expect(loadConfig({ IS_REAL: 'false', RESPECT_RETRY_AFTER: 'true' }).respectRetryAfter).toBe(true);
     expect(() => loadConfig({ RESPECT_RETRY_AFTER: 'maybe' })).toThrow('RESPECT_RETRY_AFTER');
   });
+
+  it('парсить MOCK_ADMIN_DISABLED і MOCK_DEMO_LOOP_SECONDS та відхиляє некоректні значення', () => {
+    const defaults = loadConfig({});
+    expect(defaults.mockAdminDisabled).toBe(false);
+    expect(defaults.mockDemoLoopSeconds).toBe(0);
+
+    const enabled = loadConfig({ MOCK_ADMIN_DISABLED: 'true', MOCK_DEMO_LOOP_SECONDS: '45' });
+    expect(enabled.mockAdminDisabled).toBe(true);
+    expect(enabled.mockDemoLoopSeconds).toBe(45);
+
+    expect(() => loadConfig({ MOCK_ADMIN_DISABLED: 'invalid' })).toThrow('MOCK_ADMIN_DISABLED');
+    expect(() => loadConfig({ MOCK_DEMO_LOOP_SECONDS: '-1' })).toThrow('MOCK_DEMO_LOOP_SECONDS');
+    expect(() => loadConfig({ MOCK_DEMO_LOOP_SECONDS: '90000' })).toThrow('MOCK_DEMO_LOOP_SECONDS');
+  });
 });

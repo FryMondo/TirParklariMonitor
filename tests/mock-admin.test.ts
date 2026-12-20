@@ -645,4 +645,78 @@ describe('mock_site admin, proxy, faults and turnstile', () => {
       await browser.close();
     }
   }, 30000);
+
+  it('при adminDisabled=true повертає 404 на /admin та /admin/api/* і блокує режим proxy', async () => {
+    let proxyCalls = 0;
+    const proxy = new RealDataProxy({
+      fetchImpl: async () => {
+        proxyCalls += 1;
+        return new Response(JSON.stringify(makeFakeAvailability('2026-12-17')), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        });
+      },
+    });
+    const state = new MockState({ dataSource: 'proxy' });
+    const { handle, url } = await startTestServer({ state, proxy, adminDisabled: true });
+
+    expect(handle.state.getConfig().dataSource).toBe('mock');
+    expect(() => handle.state.updateConfig({ dataSource: 'proxy' })).toThrow('proxy mode is disabled');
+
+    const routes: Array<[string, string]> = [
+      ['GET', '/admin'],
+      ['GET', '/admin/'],
+      ['GET', '/admin/api/state'],
+      ['PATCH', '/admin/api/config'],
+      ['POST', '/admin/api/slot'],
+      ['POST', '/admin/api/day/preset'],
+      ['POST', '/admin/api/proxy/snapshot'],
+      ['DELETE', '/admin/api/holds/test-id'],
+      ['DELETE', '/admin/api/bookings'],
+    ];
+    for (const [method, path] of routes) {
+      const res = await fetch(`${url}${path}`, { method });
+      expect(res.status, `${method} ${path}`).toBe(404);
+    }
+
+    const runtime = (await (await fetch(`${url}/api/v1/mock/runtime`)).json()) as { dataSource: string };
+    expect(runtime.dataSource).toBe('mock');
+
+    const day1 = handle.state.getWindowDates()[1];
+    const availRes = await fetch(`${url}/api/v1/randevu/musaitlik/hamzabeyli?gun=${day1}`);
+    expect(availRes.status).toBe(200);
+    expect(proxyCalls).toBe(0);
+  });
+
+  it('demoLoop циклічно відкриває і закриває слоти та чисто зупиняється при stop()', async () => {
+    const fixedNow = new Date('2026-12-16T10:00:00+03:00');
+    const { handle } = await startTestServer({ now: () => fixedNow, demoLoopIntervalMs: 40 });
+    const dates = handle.state.getWindowDates();
+    const day1 = dates[1];
+    const slot660 = () => handle.state.getAvailability(day1).dilimler.find((s) => s.baslangicDakika === 660)!;
+    const slot840 = () => handle.state.getAvailability(day1).dilimler.find((s) => s.baslangicDakika === 840)!;
+
+    expect(slot660().kalan).toBe(0);
+    expect(slot840().kalan).toBe(0);
+
+    // Tick 1 opens day1 660 (2 spots)
+    await vi.waitFor(() => {
+      expect(slot660().kalan).toBe(2);
+    }, { timeout: 1000, interval: 10 });
+
+    // Tick 2 closes day1 660
+    await vi.waitFor(() => {
+      expect(slot660().kalan).toBe(0);
+    }, { timeout: 1000, interval: 10 });
+
+    // Tick 3 opens day1 840 (3 spots)
+    await vi.waitFor(() => {
+      expect(slot840().kalan).toBe(3);
+    }, { timeout: 1000, interval: 10 });
+
+    await handle.stop();
+    const snapshotAfterStop = slot840().kalan;
+    await new Promise((resolve) => setTimeout(resolve, 140));
+    expect(slot840().kalan).toBe(snapshotAfterStop);
+  });
 });

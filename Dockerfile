@@ -18,7 +18,10 @@ COPY cli ./cli
 COPY mock_site ./mock_site
 COPY .env.example ./
 
-RUN mkdir -p /app/data /app/logs
+RUN mkdir -p /app/data /app/logs \
+  && chown -R node:node /app
+
+USER node
 
 EXPOSE 8787
 

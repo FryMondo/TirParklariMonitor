@@ -9,8 +9,10 @@ services:
     environment:
       MOCK_HOST: "0.0.0.0"
       MOCK_PORT: "${MOCK_PORT:-8787}"
+      MOCK_ADMIN_DISABLED: "${MOCK_ADMIN_DISABLED:-false}"
+      MOCK_DEMO_LOOP_SECONDS: "${MOCK_DEMO_LOOP_SECONDS:-0}"
     ports:
-      - "${MOCK_PORT:-8787}:${MOCK_PORT:-8787}"
+      - "${MOCK_BIND:-127.0.0.1}:${MOCK_PORT:-8787}:${MOCK_PORT:-8787}"
     volumes:
       - ./data:/app/data
       - ./logs:/app/logs

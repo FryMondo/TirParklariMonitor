@@ -30,6 +30,9 @@ export type MockServerOptions = {
   holdSeconds?: number;
   fixedOtp?: string;
   now?: () => Date;
+  adminDisabled?: boolean;
+  demoLoopSeconds?: number;
+  demoLoopIntervalMs?: number;
 };
 
 export type MockServerHandle = {
@@ -44,6 +47,12 @@ export type MockServerHandle = {
 
 const PUBLIC_DIR = join(dirname(fileURLToPath(import.meta.url)), 'public');
 const MAX_BODY_BYTES = 64 * 1024;
+const DEMO_LOOP_TARGETS: ReadonlyArray<{ dayOffset: number; dakika: number; openKalan: number }> = [
+  { dayOffset: 1, dakika: 660, openKalan: 2 }, // tomorrow 11:00-11:30
+  { dayOffset: 1, dakika: 840, openKalan: 3 }, // tomorrow 14:00-14:30
+  { dayOffset: 1, dakika: 1020, openKalan: 1 }, // tomorrow 17:00-17:30
+  { dayOffset: 2, dakika: 900, openKalan: 2 }, // day+2 15:00-15:30
+];
 
 function escapeHtml(raw: string): string {
   return raw
@@ -248,6 +257,13 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
   const requestedPort = opts.port ?? 8787;
   const now = opts.now ?? (() => new Date());
   const logger = opts.logger;
+  const adminDisabled = Boolean(opts.adminDisabled);
+  const demoLoopMs =
+    opts.demoLoopIntervalMs !== undefined
+      ? Math.max(0, opts.demoLoopIntervalMs)
+      : (opts.demoLoopSeconds ?? 0) > 0
+        ? (opts.demoLoopSeconds ?? 0) * 1000
+        : 0;
 
   const indexTemplate = readFileSync(join(PUBLIC_DIR, 'index.html'), 'utf8');
   const adminHtml = readFileSync(join(PUBLIC_DIR, 'admin.html'), 'utf8');
@@ -263,7 +279,11 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
       holdSeconds: opts.holdSeconds,
       fixedOtp: opts.fixedOtp,
       baseUrl,
+      proxyDisabled: adminDisabled,
     });
+  if (adminDisabled) {
+    state.disableProxy();
+  }
   const proxy =
     opts.proxy ??
     new RealDataProxy({
@@ -299,6 +319,17 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
       if (method === 'GET' && pathname === '/randevu/al') {
         const html = renderBookingPage(indexTemplate, state, turnstile);
         sendHtml(res, 200, html);
+        return;
+      }
+
+      if (adminDisabled && (pathname === '/admin' || pathname === '/admin/')) {
+        res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
+        res.end('Not Found');
+        return;
+      }
+
+      if (adminDisabled && pathname.startsWith('/admin/api/')) {
+        sendJson(res, 404, { ok: false, hata: 'not_found', sunucuZamani: formatIsoIstanbul(now()) });
         return;
       }
 
@@ -350,7 +381,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
           validationEnabled: cfg.validationEnabled,
           otpMode: cfg.otpMode,
           fixedOtp: cfg.fixedOtp,
-          dataSource: cfg.dataSource,
+          dataSource: adminDisabled ? 'mock' : cfg.dataSource,
           turnstile: turnstile.getClientConfig(),
           sunucuZamani: formatIsoIstanbul(now()),
         });
@@ -412,7 +443,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
           if (!alive) return;
         }
 
-        if (cfg.dataSource === 'proxy') {
+        if (!adminDisabled && cfg.dataSource === 'proxy') {
           try {
             const upstream = await proxy.getAvailability(gun);
             const availability = applyExternalHoldsToAvailability(upstream, state);
@@ -719,7 +750,7 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
           }
 
           let externalSlot;
-          if (state.getConfig().dataSource === 'proxy') {
+          if (!adminDisabled && state.getConfig().dataSource === 'proxy') {
             const gun = typeof body.gun === 'string' ? body.gun.trim() : '';
             const dakika = Number(body.dilimBaslangicDakika);
             if (validDate(gun) && Number.isInteger(dakika)) {
@@ -802,6 +833,48 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
     }
   });
 
+  let demoTimer: ReturnType<typeof setInterval> | undefined;
+  let demoIndex = 0;
+  let demoIsOpen = false;
+  let activeDemoSlot: { date: string; dakika: number } | undefined;
+
+  const clearDemoTimer = () => {
+    if (demoTimer) {
+      clearInterval(demoTimer);
+      demoTimer = undefined;
+    }
+  };
+
+  const runDemoTick = () => {
+    const dates = state.getWindowDates();
+    if (!demoIsOpen) {
+      const target = DEMO_LOOP_TARGETS[demoIndex % DEMO_LOOP_TARGETS.length];
+      const date = dates[target.dayOffset];
+      if (!date || state.isSlotPast(date, target.dakika)) {
+        demoIndex = (demoIndex + 1) % DEMO_LOOP_TARGETS.length;
+        return;
+      }
+      const updated = state.setSlot(date, target.dakika, { kalan: target.openKalan, acik: true, kapali: false });
+      if (updated) {
+        activeDemoSlot = { date, dakika: target.dakika };
+        demoIsOpen = true;
+        logger?.info('mock', `[demo] Opened slot ${date} ${updated.baslangic}-${updated.bitis} (kalan=${updated.kalan})`);
+      }
+      return;
+    }
+    if (activeDemoSlot && dates.includes(activeDemoSlot.date) && !state.isSlotPast(activeDemoSlot.date, activeDemoSlot.dakika)) {
+      const updated = state.setSlot(activeDemoSlot.date, activeDemoSlot.dakika, { kalan: 0, acik: false, kapali: false });
+      if (updated) {
+        logger?.info('mock', `[demo] Closed slot ${activeDemoSlot.date} ${updated.baslangic}-${updated.bitis}`);
+      }
+    }
+    activeDemoSlot = undefined;
+    demoIsOpen = false;
+    demoIndex = (demoIndex + 1) % DEMO_LOOP_TARGETS.length;
+  };
+
+  server.on('close', clearDemoTimer);
+
   const getUrl = () => baseUrl;
 
   const start = () =>
@@ -812,12 +885,17 @@ export function createMockServer(opts: MockServerOptions = {}): MockServerHandle
         const addr = server.address();
         const actualPort = typeof addr === 'object' && addr ? addr.port : requestedPort;
         baseUrl = `http://${host}:${actualPort}`;
+        if (demoLoopMs > 0 && !demoTimer) {
+          demoTimer = setInterval(runDemoTick, demoLoopMs);
+          demoTimer.unref();
+        }
         resolveStart(baseUrl);
       });
     });
 
   const stop = () =>
     new Promise<void>((resolveStop, rejectStop) => {
+      clearDemoTimer();
       state.dispose();
       if (!server.listening) {
         resolveStop();
@@ -850,6 +928,8 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     proxyTimeoutMs,
     turnstileSiteKey: cfg.turnstile.siteKey,
     turnstileSecretKey: cfg.turnstile.secretKey,
+    adminDisabled: cfg.mockAdminDisabled,
+    demoLoopSeconds: cfg.mockDemoLoopSeconds,
     logger,
   });
 
@@ -865,7 +945,14 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     .start()
     .then((url) => {
       logger.info('mock', `Hamzabeyli Mock site started: ${url}/randevu/al?park=hamzabeyli&lang=uk`);
-      logger.info('mock', `Mock site admin panel: ${url}/admin`);
+      if (cfg.mockAdminDisabled) {
+        logger.info('mock', 'Mock site admin panel and proxy mode are disabled (MOCK_ADMIN_DISABLED=true).');
+      } else {
+        logger.info('mock', `Mock site admin panel: ${url}/admin`);
+      }
+      if (cfg.mockDemoLoopSeconds > 0) {
+        logger.info('mock', `Demo slot loop enabled (interval: ${cfg.mockDemoLoopSeconds} s).`);
+      }
     })
     .catch((err) => {
       logger.error('mock', `Failed to start Mock site: ${formatError(err)}`);

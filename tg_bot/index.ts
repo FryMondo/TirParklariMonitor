@@ -75,7 +75,7 @@ async function main():Promise<void> {
       }).finally(() => tasks.delete(task));
       tasks.add(task);
     };
-    makeBot(bot, repository, logger, monitor, notifications, defaultUrgent, undefined, run);
+    makeBot(bot, repository, logger, monitor, notifications, defaultUrgent, undefined, run, { isReal: appConfig.isReal });
     logger.cleanup();
     logger.info(
       'tg_bot',

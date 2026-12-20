@@ -111,6 +111,7 @@ export type MockStateOptions = {
   faultDelayMs?: number;
   baseUrl?: string;
   seed?: 'default' | 'empty';
+  proxyDisabled?: boolean;
 };
 
 export type StartHoldPayload = {
@@ -224,6 +225,7 @@ export class MockState {
   private readonly now: () => Date;
   private readonly config: MockStateConfig;
   private readonly seedMode: 'default' | 'empty';
+  private proxyDisabled: boolean;
   private readonly days = new Map<string, MockSlot[]>();
   private readonly holds = new Map<string, ActiveHold>();
   private readonly flashes = new Map<string, { flash: ActiveFlash; timer?: ReturnType<typeof setTimeout> }>();
@@ -234,6 +236,7 @@ export class MockState {
   constructor(opts: MockStateOptions = {}) {
     this.now = opts.now ?? (() => new Date());
     this.seedMode = opts.seed ?? 'default';
+    this.proxyDisabled = Boolean(opts.proxyDisabled);
     this.config = {
       daysCount: 4,
       defaultCapacity: opts.defaultCapacity ?? 10,
@@ -242,7 +245,7 @@ export class MockState {
       otpMode: opts.otpMode ?? 'fixed',
       resendCooldownSeconds: opts.resendCooldownSeconds ?? 60,
       validationEnabled: opts.validationEnabled ?? true,
-      dataSource: opts.dataSource ?? 'mock',
+      dataSource: this.proxyDisabled ? 'mock' : (opts.dataSource ?? 'mock'),
       faultMode: opts.faultMode ?? 'none',
       faultDelayMs: opts.faultDelayMs ?? 0,
       baseUrl: (opts.baseUrl ?? 'http://localhost:8787').replace(/\/+$/, ''),
@@ -252,6 +255,11 @@ export class MockState {
 
   getConfig(): MockStateConfig {
     return { ...this.config };
+  }
+
+  disableProxy(): void {
+    this.proxyDisabled = true;
+    this.config.dataSource = 'mock';
   }
 
   updateConfig(
@@ -287,6 +295,9 @@ export class MockState {
     }
     if (patch.dataSource !== undefined && patch.dataSource !== 'mock' && patch.dataSource !== 'proxy') {
       throw new Error('dataSource: очікується mock або proxy.');
+    }
+    if (patch.dataSource === 'proxy' && this.proxyDisabled) {
+      throw new Error('dataSource: proxy mode is disabled.');
     }
     if (
       patch.faultMode !== undefined &&

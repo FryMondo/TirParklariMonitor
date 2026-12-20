@@ -15,6 +15,8 @@ export type AppConfig = {
   };
   mockDefaultHoldSeconds: number;
   mockDefaultOtp: string;
+  mockAdminDisabled: boolean;
+  mockDemoLoopSeconds: number;
 };
 
 const DEFAULT_REAL_BASE_URL = 'https://tirparklari.com.tr';
@@ -107,6 +109,8 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     },
     mockDefaultHoldSeconds: parseInteger(env, 'MOCK_DEFAULT_HOLD_SECONDS', 360, 1, 86400),
     mockDefaultOtp: parseOtp(env),
+    mockAdminDisabled: parseBoolean(env, 'MOCK_ADMIN_DISABLED', false),
+    mockDemoLoopSeconds: parseInteger(env, 'MOCK_DEMO_LOOP_SECONDS', 0, 0, 86400),
   };
 }
 

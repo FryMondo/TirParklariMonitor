@@ -560,4 +560,30 @@ describe('Telegram UI через mock Bot API',()=>{
     expect(repo.list()).toHaveLength(0);
     repo.close();
   });
+
+  it('показує Sandbox-примітку на /start лише коли isReal=false',async()=>{
+    const {repo,logger,now}=setup();
+    const makeTestBot=(isRealFlag:boolean)=>{
+      const bot=new Bot('123:fake',{botInfo:{id:123,is_bot:true,first_name:'Test',username:'test_bot',can_join_groups:true,can_read_all_group_messages:false,supports_inline_queries:false,can_connect_to_business:false,has_main_web_app:false,has_topics_enabled:false,allows_users_to_create_topics:false,can_manage_bots:false,supports_join_request_queries:false}});
+      const sent:string[]=[];
+      bot.api.config.use(async (_prev,method,payload)=>{
+        if(method==='sendMessage') {const p=payload as {chat_id:number;text:string};sent.push(p.text);return {ok:true,result:{message_id:sent.length,date:0,chat:{id:p.chat_id,type:'private'},text:p.text}} as never;}
+        return {ok:true,result:true} as never;
+      });
+      const monitor=new SharedMonitor(repo,logger,cfg,new AbortController().signal,vi.fn() as unknown as typeof fetchDate,now);
+      const notifications=new Notifications(repo,bot.api,logger,()=>now().valueOf());
+      makeBot(bot,repo,logger,monitor,notifications,false,now,()=>{},{isReal:isRealFlag});
+      return {bot,sent};
+    };
+    try {
+      const sandbox=makeTestBot(false);
+      await sandbox.bot.handleUpdate({update_id:1,message:{message_id:1,date:0,chat:{id:10,type:'private'},from:{id:10,is_bot:false,first_name:'User'},text:'/start',entities:[{type:'bot_command',offset:0,length:6}]}} as never);
+      expect(sandbox.sent[0]).toContain('Демо-режим (Sandbox)');
+      expect(sandbox.sent[0]).toContain('Оберіть дію:');
+
+      const real=makeTestBot(true);
+      await real.bot.handleUpdate({update_id:2,message:{message_id:2,date:0,chat:{id:10,type:'private'},from:{id:10,is_bot:false,first_name:'User'},text:'/start',entities:[{type:'bot_command',offset:0,length:6}]}} as never);
+      expect(real.sent[0]).toBe('Оберіть дію:');
+    } finally {repo.close();}
+  });
 });
