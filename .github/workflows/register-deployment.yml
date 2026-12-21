@@ -1,0 +1,29 @@
+name: Register Sandbox Deployments
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  deployments: write
+
+jobs:
+  deploy-mock-site:
+    name: Register mock-site
+    runs-on: ubuntu-latest
+    environment:
+      name: mock-site
+      url: https://tirparklari-demo.duckdns.org
+    steps:
+      - name: Verify mock-site runtime endpoint
+        run: curl -fsS https://tirparklari-demo.duckdns.org/api/v1/mock/runtime
+
+  deploy-telegram-bot:
+    name: Register telegram-bot
+    runs-on: ubuntu-latest
+    environment:
+      name: telegram-bot
+      url: https://t.me/tirparklari_demo_bot
+    steps:
+      - name: Verify Telegram bot link
+        run: curl -fsSL -o /dev/null https://t.me/tirparklari_demo_bot
